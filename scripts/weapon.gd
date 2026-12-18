@@ -1,0 +1,369 @@
+class_name Weapon
+extends Node
+## SYSCALL-9 pistol. Owns:
+##  - the viewmodel, rendered in its own SubViewport/World3D (own FOV, never clips into walls)
+##  - hitscan firing, spread, tracers, impact particles + bullet-hole decals
+##  - ammo / reload logic (animations come from assets/models/weapon.glb, made in Blender)
+
+signal ammo_changed(mag: int, reserve: int)
+signal hit_marker(killed: bool)
+
+@export var damage := 20
+@export var fire_interval := 0.15
+@export var mag_size := 12
+@export var max_reserve := 96
+@export var reload_time := 1.5
+@export var base_spread := 0.0035
+
+var mag := 12
+var reserve := 48
+var reloading := false
+var spread_now := 0.0
+
+var player: Player
+var camera: Camera3D
+
+var _cooldown := 0.0
+var _reload_token := 0
+var _vp: SubViewport
+var _vm_cam: Camera3D
+var _vm_root: Node3D
+var _vm_model: Node3D
+var _anim: AnimationPlayer
+var _flash_light: OmniLight3D
+var _look := Vector2.ZERO
+var _bob_t := 0.0
+var _decals: Array = []
+var _decal_tex: GradientTexture2D
+var _impact_mat: StandardMaterial3D
+var _tracer_mat: StandardMaterial3D
+
+const VM_POS := Vector3(0.2, -0.21, -0.42)
+
+
+func setup(p: Player, cam: Camera3D) -> void:
+	player = p
+	camera = cam
+	mag = mag_size
+	_build_materials()
+	_build_viewmodel_world()
+	ammo_changed.emit(mag, reserve)
+
+
+# --------------------------------------------------------------------------
+# Viewmodel world
+# --------------------------------------------------------------------------
+func _build_viewmodel_world() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 1
+	add_child(layer)
+
+	var container := SubViewportContainer.new()
+	container.stretch = true
+	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(container)
+	container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	_vp = SubViewport.new()
+	_vp.own_world_3d = true
+	_vp.transparent_bg = true
+	_vp.msaa_3d = Viewport.MSAA_4X
+	_vp.handle_input_locally = false
+	_vp.gui_disable_input = true
+	_vp.size = Vector2i(1920, 1080)
+	container.add_child(_vp)
+
+	_vm_cam = Camera3D.new()
+	_vm_cam.fov = 58.0
+	_vm_cam.near = 0.01
+	_vm_cam.far = 6.0
+	_vp.add_child(_vm_cam)
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_CLEAR_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("#c3b4e6")
+	env.ambient_light_energy = 0.7
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	var we := WorldEnvironment.new()
+	we.environment = env
+	_vp.add_child(we)
+
+	var key := DirectionalLight3D.new()
+	key.light_color = Color("#fff0f6")
+	key.light_energy = 1.5
+	key.rotation_degrees = Vector3(-38.0, -28.0, 0.0)
+	_vp.add_child(key)
+	var rim := DirectionalLight3D.new()
+	rim.light_color = Color("#b4befe")
+	rim.light_energy = 0.7
+	rim.rotation_degrees = Vector3(-10.0, 150.0, 0.0)
+	_vp.add_child(rim)
+
+	_flash_light = OmniLight3D.new()
+	_flash_light.light_color = Color("#ffc6ec")
+	_flash_light.omni_range = 2.0
+	_flash_light.light_energy = 0.0
+	_flash_light.position = Vector3(0.18, -0.15, -0.85)
+	_vp.add_child(_flash_light)
+
+	_vm_root = Node3D.new()
+	_vm_root.position = VM_POS
+	_vm_root.rotation_degrees = Vector3(0.0, 1.5, 0.0)
+	_vp.add_child(_vm_root)
+
+	var scene := load("res://assets/models/weapon.glb") as PackedScene
+	if scene == null:
+		push_warning("weapon.glb missing - run blender/build_assets.py")
+		return
+	_vm_model = scene.instantiate() as Node3D
+	_vm_root.add_child(_vm_model)
+	_anim = Game.find_node_of_type(_vm_model, "AnimationPlayer") as AnimationPlayer
+	if _anim != null:
+		for loop_name: String in ["idle"]:
+			if _anim.has_animation(loop_name):
+				_anim.get_animation(loop_name).loop_mode = Animation.LOOP_LINEAR
+		_play("draw")
+		_anim.animation_finished.connect(_on_anim_finished)
+
+
+func _build_materials() -> void:
+	_impact_mat = Game.glow_material(Color("#f5c2e7"), 5.0)
+	_tracer_mat = Game.glow_material(Color("#ffb3e6"), 9.0)
+	var g := Gradient.new()
+	g.colors = PackedColorArray([Color(0.04, 0.02, 0.07, 0.95), Color(0.04, 0.02, 0.07, 0.0)])
+	g.offsets = PackedFloat32Array([0.0, 1.0])
+	_decal_tex = GradientTexture2D.new()
+	_decal_tex.gradient = g
+	_decal_tex.fill = GradientTexture2D.FILL_RADIAL
+	_decal_tex.fill_from = Vector2(0.5, 0.5)
+	_decal_tex.fill_to = Vector2(1.0, 0.5)
+	_decal_tex.width = 64
+	_decal_tex.height = 64
+
+
+func _play(anim_name: String, restart := true) -> void:
+	if _anim == null or not _anim.has_animation(anim_name):
+		return
+	if restart or _anim.current_animation != anim_name:
+		_anim.play(anim_name, 0.0 if anim_name == "fire" else 0.08)
+		if anim_name == "fire":
+			_anim.seek(0.0, true)
+
+
+func _on_anim_finished(anim_name: StringName) -> void:
+	if anim_name != &"idle":
+		_play("idle")
+
+
+func add_look_delta(rel: Vector2) -> void:
+	_look += rel
+
+
+# --------------------------------------------------------------------------
+# Per-frame: sway, bob, firing
+# --------------------------------------------------------------------------
+func _process(delta: float) -> void:
+	_cooldown = maxf(_cooldown - delta, 0.0)
+	_update_viewmodel(delta)
+
+	if player.dead or player.held != null:
+		return
+	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	if captured and player.fire_lockout <= 0.0 and Input.is_action_pressed("fire") \
+			and _cooldown <= 0.0 and not reloading:
+		_fire()
+	if captured and Input.is_action_just_pressed("reload"):
+		reload()
+
+
+func _update_viewmodel(delta: float) -> void:
+	if _vm_root == null:
+		return
+	_vm_root.visible = not player.dead and player.held == null
+
+	_look = _look.lerp(Vector2.ZERO, 1.0 - exp(-12.0 * delta))
+	var sway := Vector3(-_look.x, _look.y, 0.0) * 0.0006
+	sway = sway.limit_length(0.045)
+
+	var speed := player.horizontal_speed
+	var grounded := player.is_on_floor()
+	var move_amt := clampf(speed / player.max_speed, 0.0, 1.2) if grounded else 0.0
+	_bob_t += delta * speed * 1.45
+	var bob := Vector3(cos(_bob_t) * 0.0045, sin(_bob_t * 2.0) * 0.0035, 0.0) * move_amt
+	var air := Vector3(0.0, clampf(-player.velocity.y * 0.0022, -0.02, 0.02), 0.0)
+	var local_vel := player.global_transform.basis.inverse() * player.velocity
+	var roll := clampf(-local_vel.x * 0.003, -0.05, 0.05)
+	var lower := Vector3(0.0, -0.02 if player.crouching else 0.0, 0.0)
+
+	var target_pos := VM_POS + sway + bob + air + lower
+	_vm_root.position = _vm_root.position.lerp(target_pos, 1.0 - exp(-18.0 * delta))
+	_vm_root.rotation.z = lerpf(_vm_root.rotation.z, roll + sway.x * 1.6, 1.0 - exp(-12.0 * delta))
+	_vm_root.rotation.x = lerpf(_vm_root.rotation.x, sway.y * 1.4, 1.0 - exp(-12.0 * delta))
+
+	spread_now = base_spread + speed * 0.0012 + (0.012 if not grounded else 0.0)
+	if player.crouching:
+		spread_now *= 0.6
+
+
+# --------------------------------------------------------------------------
+# Firing
+# --------------------------------------------------------------------------
+func _fire() -> void:
+	if mag <= 0:
+		_cooldown = 0.28
+		Game.play_2d("empty", -4.0)
+		if reserve > 0:
+			reload()
+		return
+	mag -= 1
+	_cooldown = fire_interval
+	Game.shots += 1
+	_play("fire")
+	Game.play_2d("shoot", -3.0, randf_range(0.96, 1.05))
+	_muzzle_flash()
+	player.add_recoil(0.017, randf_range(-0.0015, 0.0015))
+	ammo_changed.emit(mag, reserve)
+	_hitscan()
+
+
+func _muzzle_flash() -> void:
+	_flash_light.light_energy = 5.0
+	var t := create_tween()
+	t.tween_property(_flash_light, "light_energy", 0.0, 0.06)
+
+
+func _hitscan() -> void:
+	var origin := camera.global_position
+	var b := camera.global_basis
+	var dir := (-b.z + b.x * randf_range(-spread_now, spread_now) + b.y * randf_range(-spread_now, spread_now)).normalized()
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 220.0, 1 | 4 | 8 | 16)
+	var r := player.get_world_3d().direct_space_state.intersect_ray(q)
+	var muzzle := camera.global_transform * Vector3(0.17, -0.14, -0.6)
+	if r.is_empty():
+		_spawn_tracer(muzzle, origin + dir * 120.0)
+		return
+
+	var pos: Vector3 = r.position
+	var normal: Vector3 = r.normal
+	var col: Object = r.collider
+	_spawn_tracer(muzzle, pos)
+
+	var daemon := col as Daemon
+	if daemon != null:
+		var was_alive := daemon.state != Daemon.State.DEAD
+		daemon.take_damage(damage, pos, normal)
+		Game.hits += 1
+		hit_marker.emit(was_alive and daemon.state == Daemon.State.DEAD)
+		_spawn_impact(pos, normal, true)
+		return
+	if col is RigidBody3D:
+		(col as RigidBody3D).apply_impulse(dir * 3.5, pos - (col as Node3D).global_position)
+	elif col.has_method("take_damage"):
+		col.call("take_damage", damage, pos, normal)
+	_spawn_impact(pos, normal, false)
+
+
+func _spawn_tracer(from: Vector3, to: Vector3) -> void:
+	var scene := get_tree().current_scene
+	var length := from.distance_to(to)
+	if scene == null or length < 0.5:
+		return
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.012, 0.012, length)
+	bm.material = _tracer_mat
+	mi.mesh = bm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scene.add_child(mi)
+	mi.global_position = (from + to) * 0.5
+	var d := (to - from).normalized()
+	var up := Vector3.UP if absf(d.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
+	mi.look_at(to, up)
+	var t := create_tween()
+	t.tween_property(mi, "scale", Vector3(0.05, 0.05, 1.0), 0.08)
+	t.tween_callback(mi.queue_free)
+
+
+func _spawn_impact(pos: Vector3, normal: Vector3, flesh: bool) -> void:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.amount = 14 if flesh else 10
+	p.lifetime = 0.5
+	p.explosiveness = 1.0
+	p.direction = normal
+	p.spread = 55.0
+	p.initial_velocity_min = 2.0
+	p.initial_velocity_max = 5.5
+	p.gravity = Vector3(0.0, -9.0, 0.0)
+	var m := SphereMesh.new()
+	m.radius = 0.022
+	m.height = 0.044
+	m.radial_segments = 6
+	m.rings = 3
+	m.material = _impact_mat
+	p.mesh = m
+	p.emitting = true
+	scene.add_child(p)
+	p.global_position = pos
+	get_tree().create_timer(1.2).timeout.connect(p.queue_free)
+
+	if flesh:
+		return
+	var d := Decal.new()
+	d.size = Vector3(0.2, 0.3, 0.2)
+	d.texture_albedo = _decal_tex
+	scene.add_child(d)
+	d.global_position = pos
+	d.global_basis = Basis(Quaternion(Vector3.UP, normal)).rotated(normal, randf() * TAU)
+	_decals.append(d)
+	if _decals.size() > 40:
+		var old: Node = _decals.pop_front()
+		if is_instance_valid(old):
+			old.queue_free()
+
+
+# --------------------------------------------------------------------------
+# Reload / ammo
+# --------------------------------------------------------------------------
+func reload() -> void:
+	if reloading or mag >= mag_size or reserve <= 0:
+		return
+	reloading = true
+	_reload_token += 1
+	var token := _reload_token
+	_play("reload")
+	Game.play_2d("reload", -2.0)
+	await get_tree().create_timer(reload_time - 0.05).timeout
+	if token != _reload_token:
+		return
+	var take := mini(mag_size - mag, reserve)
+	mag += take
+	reserve -= take
+	reloading = false
+	ammo_changed.emit(mag, reserve)
+
+
+func add_ammo(amount: int) -> bool:
+	if reserve >= max_reserve:
+		return false
+	reserve = mini(reserve + amount, max_reserve)
+	ammo_changed.emit(mag, reserve)
+	return true
+
+
+func on_player_died() -> void:
+	_reload_token += 1
+	reloading = false
+
+
+func on_player_respawn() -> void:
+	mag = mag_size
+	reserve = maxi(reserve, 36)
+	reloading = false
+	_reload_token += 1
+	_play("draw")
+	ammo_changed.emit(mag, reserve)
