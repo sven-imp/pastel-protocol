@@ -26,5 +26,6 @@ void fragment() {
 	float v = (core * 2.0 + rays * 1.2 + rays2 + glow) * intensity * smoothstep(1.0, 0.7, r);
 
 	ALBEDO = color.rgb * v;
-	ALPHA = 1.0;
+	// additive blending also adds alpha into the transparent viewport; alpha 1 over black = opaque black square
+	ALPHA = clamp(v, 0.0, 1.0);
 }

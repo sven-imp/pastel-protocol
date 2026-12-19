@@ -139,6 +139,7 @@ func _build_viewmodel_world() -> void:
 	_flash_quad.material_override = _flash_mat
 	_flash_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_flash_quad.position = Vector3(0.0, 0.04, -0.2)
+	_flash_quad.visible = false
 	_vm_root.add_child(_flash_quad)
 
 
@@ -264,8 +265,10 @@ func _muzzle_flash() -> void:
 	if _flash_mat != null:
 		_flash_mat.set_shader_parameter("rot", randf() * TAU)
 		_flash_mat.set_shader_parameter("intensity", 1.0)
+		_flash_quad.visible = true
 		var t2 := create_tween()
 		t2.tween_property(_flash_mat, "shader_parameter/intensity", 0.0, 0.07)
+		t2.tween_callback(func() -> void: _flash_quad.visible = false)
 
 
 func _hitscan() -> void:
