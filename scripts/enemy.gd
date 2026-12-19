@@ -33,6 +33,8 @@ var _strafe_timer := 0.0
 var _phase := 0.0
 var _last_seen := Vector3.ZERO
 
+static var _dissolve_noise: NoiseTexture2D
+
 
 func _ready() -> void:
 	add_to_group("enemy")
@@ -74,6 +76,7 @@ func _ready() -> void:
 	add_child(_eye_light)
 
 	target = get_tree().get_first_node_in_group("player") as Player
+	_get_noise()      # warm the dissolve noise up so it is ready by the time we die
 
 
 func _play(anim_name: String, blend := 0.12) -> void:
@@ -235,12 +238,56 @@ func _die() -> void:
 	Game.kills += 1
 	_play("die", 0.05)
 	Game.play_3d("enemy_die", global_position)
+	_start_dissolve()
 	var t := create_tween()
 	t.tween_property(_eye_light, "light_energy", 0.0, 0.9)
 	died.emit(self)
 	await get_tree().create_timer(0.9).timeout
 	_burst()
 	queue_free()
+
+
+static func _get_noise() -> NoiseTexture2D:
+	if _dissolve_noise == null:
+		var n := FastNoiseLite.new()
+		n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		n.frequency = 0.02
+		_dissolve_noise = NoiseTexture2D.new()
+		_dissolve_noise.noise = n
+		_dissolve_noise.width = 256
+		_dissolve_noise.height = 256
+		_dissolve_noise.seamless = true
+	return _dissolve_noise
+
+
+func _start_dissolve() -> void:
+	if _model == null:
+		return
+	var shader := load("res://assets/shaders/dissolve.gdshader") as Shader
+	var mats: Array[ShaderMaterial] = []
+	for mi: MeshInstance3D in Game.collect_meshes(_model):
+		mi.material_overlay = null
+		if mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var sm := ShaderMaterial.new()
+			sm.shader = shader
+			sm.set_shader_parameter("noise_tex", _get_noise())
+			var base := mi.get_active_material(s) as BaseMaterial3D
+			if base != null:
+				sm.set_shader_parameter("albedo", base.albedo_color)
+				sm.set_shader_parameter("metallic_v", base.metallic)
+				sm.set_shader_parameter("roughness_v", base.roughness)
+				if base.emission_enabled:
+					sm.set_shader_parameter("emission_color", base.emission)
+					sm.set_shader_parameter("emission_energy", base.emission_energy_multiplier)
+			mi.set_surface_override_material(s, sm)
+			mats.append(sm)
+	var step := func(v: float) -> void:
+		for m: ShaderMaterial in mats:
+			m.set_shader_parameter("progress", v)
+	var tw := create_tween()
+	tw.tween_method(step, 0.0, 1.0, 0.85)
 
 
 func _burst() -> void:

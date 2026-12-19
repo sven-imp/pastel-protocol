@@ -31,6 +31,8 @@ var _vm_root: Node3D
 var _vm_model: Node3D
 var _anim: AnimationPlayer
 var _flash_light: OmniLight3D
+var _flash_quad: MeshInstance3D
+var _flash_mat: ShaderMaterial
 var _look := Vector2.ZERO
 var _bob_t := 0.0
 var _decals: Array = []
@@ -120,11 +122,24 @@ func _build_viewmodel_world() -> void:
 	_vm_root.add_child(_vm_model)
 	_anim = Game.find_node_of_type(_vm_model, "AnimationPlayer") as AnimationPlayer
 	if _anim != null:
-		for loop_name: String in ["idle"]:
+		for loop_name: String in ["idle", "idle_empty"]:
 			if _anim.has_animation(loop_name):
 				_anim.get_animation(loop_name).loop_mode = Animation.LOOP_LINEAR
 		_play("draw")
 		_anim.animation_finished.connect(_on_anim_finished)
+
+	# billboard starburst at the muzzle
+	_flash_mat = ShaderMaterial.new()
+	_flash_mat.shader = load("res://assets/shaders/muzzle_flash.gdshader") as Shader
+	_flash_mat.set_shader_parameter("intensity", 0.0)
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.22, 0.22)
+	_flash_quad = MeshInstance3D.new()
+	_flash_quad.mesh = qm
+	_flash_quad.material_override = _flash_mat
+	_flash_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_flash_quad.position = Vector3(0.0, 0.04, -0.2)
+	_vm_root.add_child(_flash_quad)
 
 
 func _build_materials() -> void:
@@ -142,18 +157,29 @@ func _build_materials() -> void:
 	_decal_tex.height = 64
 
 
+func _idle_name() -> String:
+	return "idle_empty" if mag <= 0 else "idle"
+
+
 func _play(anim_name: String, restart := true) -> void:
 	if _anim == null or not _anim.has_animation(anim_name):
 		return
 	if restart or _anim.current_animation != anim_name:
-		_anim.play(anim_name, 0.0 if anim_name == "fire" else 0.08)
-		if anim_name == "fire":
+		var snappy := anim_name == "fire" or anim_name == "fire_last" or anim_name == "dry"
+		_anim.play(anim_name, 0.0 if snappy else 0.08)
+		if snappy:
 			_anim.seek(0.0, true)
 
 
 func _on_anim_finished(anim_name: StringName) -> void:
-	if anim_name != &"idle":
-		_play("idle")
+	if anim_name != &"idle" and anim_name != &"idle_empty":
+		_play(_idle_name())
+
+
+func inspect() -> void:
+	if reloading or _anim == null or not _anim.has_animation("inspect"):
+		return
+	_play("inspect")
 
 
 func add_look_delta(rel: Vector2) -> void:
@@ -175,6 +201,8 @@ func _process(delta: float) -> void:
 		_fire()
 	if captured and Input.is_action_just_pressed("reload"):
 		reload()
+	if captured and Input.is_action_just_pressed("inspect") and not reloading:
+		inspect()
 
 
 func _update_viewmodel(delta: float) -> void:
@@ -215,11 +243,13 @@ func _fire() -> void:
 		Game.play_2d("empty", -4.0)
 		if reserve > 0:
 			reload()
+		else:
+			_play("dry")
 		return
 	mag -= 1
 	_cooldown = fire_interval
 	Game.shots += 1
-	_play("fire")
+	_play("fire_last" if mag == 0 else "fire")
 	Game.play_2d("shoot", -3.0, randf_range(0.96, 1.05))
 	_muzzle_flash()
 	player.add_recoil(0.017, randf_range(-0.0015, 0.0015))
@@ -231,6 +261,11 @@ func _muzzle_flash() -> void:
 	_flash_light.light_energy = 5.0
 	var t := create_tween()
 	t.tween_property(_flash_light, "light_energy", 0.0, 0.06)
+	if _flash_mat != null:
+		_flash_mat.set_shader_parameter("rot", randf() * TAU)
+		_flash_mat.set_shader_parameter("intensity", 1.0)
+		var t2 := create_tween()
+		t2.tween_property(_flash_mat, "shader_parameter/intensity", 0.0, 0.07)
 
 
 func _hitscan() -> void:
@@ -335,16 +370,26 @@ func reload() -> void:
 	reloading = true
 	_reload_token += 1
 	var token := _reload_token
-	_play("reload")
-	Game.play_2d("reload", -2.0)
-	await get_tree().create_timer(reload_time - 0.05).timeout
+	var empty := mag <= 0
+	var clip := "reload_empty" if empty else "reload"
+	_play(clip)
+	Game.play_2d(clip, -2.0)
+	var length := reload_time
+	if _anim != null and _anim.has_animation(clip):
+		length = _anim.get_animation(clip).length
+	# the fresh magazine seats at ~1.06 s into either clip
+	var seat := minf(1.06, length)
+	await get_tree().create_timer(seat).timeout
 	if token != _reload_token:
 		return
 	var take := mini(mag_size - mag, reserve)
 	mag += take
 	reserve -= take
-	reloading = false
 	ammo_changed.emit(mag, reserve)
+	await get_tree().create_timer(maxf(length - seat, 0.0)).timeout
+	if token != _reload_token:
+		return
+	reloading = false
 
 
 func add_ammo(amount: int) -> bool:

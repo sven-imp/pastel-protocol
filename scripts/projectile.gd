@@ -14,7 +14,9 @@ func _ready() -> void:
 	var sm := SphereMesh.new()
 	sm.radius = 0.13
 	sm.height = 0.26
-	sm.material = Game.glow_material(Color("#f5c2e7"), 7.0)
+	var orb := ShaderMaterial.new()
+	orb.shader = load("res://assets/shaders/orb.gdshader") as Shader
+	sm.material = orb
 	mi.mesh = sm
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)

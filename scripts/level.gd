@@ -17,6 +17,7 @@ var _arena_left := 0
 var _door1: Door
 var _door2: Door
 var _mats: Dictionary = {}
+var _pulse: ShaderMaterial
 
 
 func _ready() -> void:
@@ -31,6 +32,11 @@ func _ready() -> void:
 	_spawn_dynamic()
 	_wire_flow()
 	hud.set_objective("Head north.  Jump the steps (SPACE).")
+
+
+func _process(_delta: float) -> void:
+	if _pulse != null and player != null:
+		_pulse.set_shader_parameter("origin", player.global_position)
 
 
 func _physics_process(_delta: float) -> void:
@@ -63,7 +69,7 @@ func _noise_tex(freq: float, as_normal := false, strength := 2.0) -> NoiseTextur
 
 
 func _grid_texture(line: Color, size := 128, border := 2) -> ImageTexture:
-	var img := Image.create(size, size, true, Image.FORMAT_RGBA8)
+	var img := Image.create_empty(size, size, true, Image.FORMAT_RGBA8)
 	img.fill(Color.WHITE)
 	for i in size:
 		for b in border:
@@ -93,6 +99,11 @@ func _make_materials() -> void:
 	wall.albedo_texture = _grid_texture(Color(0.62, 0.62, 0.7))
 	_mats["wall"] = wall
 
+	# rings of light that ripple out from the player across every wall (and floor)
+	_pulse = ShaderMaterial.new()
+	_pulse.shader = load("res://assets/shaders/wall_pulse.gdshader") as Shader
+	wall.next_pass = _pulse
+
 	var floor_m := _pbr(Color("#26263a"), 0.25, 0.2, 0.25)
 	floor_m.albedo_texture = _grid_texture(Color(0.95, 0.55, 0.8), 128, 2)
 	_mats["floor"] = floor_m
@@ -102,8 +113,13 @@ func _make_materials() -> void:
 	_mats["desk"] = _pbr(Color("#cba6f7"), 0.1, 0.5, 0.8)
 	_mats["rim"] = Game.glow_material(Color("#f5c2e7"), 3.5)
 	_mats["lamp"] = Game.glow_material(Color("#fff0f6"), 4.0)
-	_mats["screen"] = Game.glow_material(Color("#94e2d5"), 2.2)
-	_mats["sea"] = Game.glow_material(Color("#f38ba8"), 2.5)
+	var screen := ShaderMaterial.new()
+	screen.shader = load("res://assets/shaders/screen.gdshader") as Shader
+	_mats["screen"] = screen
+	var sea := ShaderMaterial.new()
+	sea.shader = load("res://assets/shaders/sea.gdshader") as Shader
+	sea.set_shader_parameter("noise_tex", _noise_tex(0.01))
+	_mats["sea"] = sea
 
 
 func _make_environment() -> void:
@@ -201,6 +217,7 @@ func _room(label: String, mn: Vector3, mx: Vector3, openings: Array = [], floor_
 		var fm := (_mats["floor"] as StandardMaterial3D).duplicate() as StandardMaterial3D
 		fm.uv1_scale = Vector3(size.x / 4.0, size.z / 4.0, 1.0)
 		fm.uv1_triplanar = false
+		fm.next_pass = _pulse
 		var pm := PlaneMesh.new()
 		pm.size = Vector2(size.x, size.z)
 		pm.material = fm
@@ -402,6 +419,8 @@ func _build_world() -> void:
 	var sea := MeshInstance3D.new()
 	var sp := PlaneMesh.new()
 	sp.size = Vector2(24, 64)
+	sp.subdivide_width = 48
+	sp.subdivide_depth = 128
 	sp.material = _mats["sea"]
 	sea.mesh = sp
 	sea.position = Vector3(0.0, KILL_Y - 0.2, -128.0)

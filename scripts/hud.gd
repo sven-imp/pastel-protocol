@@ -173,7 +173,7 @@ func _build_play_ui() -> void:
 	_place(_toast, Control.PRESET_CENTER_TOP, -400, 90, 400, 130)
 	_toast.modulate.a = 0.0
 
-	var help := _label("WASD move   SPACE jump (hold = auto-bhop, B toggles)   CTRL crouch   LMB fire   R reload   E use/carry   - / = sensitivity   ESC pause", 14, Color(TEXT, 0.45))
+	var help := _label("WASD move   SPACE jump (hold = auto-bhop, B toggles)   CTRL crouch   LMB fire   R reload   F inspect   E use/carry   - / = sensitivity   ESC pause", 14, Color(TEXT, 0.45))
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(help)
 	_place(help, Control.PRESET_CENTER_BOTTOM, -700, -30, 700, -8)
@@ -232,6 +232,7 @@ func _process(delta: float) -> void:
 	_hurt = maxf(_hurt - delta * 1.8, 0.0)
 	_post_mat.set_shader_parameter("hurt", _hurt)
 	_post_mat.set_shader_parameter("aberration", 0.0012 + clampf(over / 12.0, 0.0, 1.0) * 0.003)
+	_post_mat.set_shader_parameter("speed_blur", clampf((player.horizontal_speed - 9.0) / 10.0, 0.0, 1.0) * 0.8)
 
 	if _toast_t > 0.0:
 		_toast_t -= delta

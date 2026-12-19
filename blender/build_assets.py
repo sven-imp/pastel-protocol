@@ -30,10 +30,12 @@ import os
 import sys
 
 import bpy  # must come before bmesh when running as the pip module
+import numpy as np
 import bmesh  # noqa: E402
 from mathutils import Euler, Matrix, Vector
 
 FPS = 60
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 # --------------------------------------------------------------------------
@@ -64,6 +66,7 @@ def parse_args():
 # Materials
 # --------------------------------------------------------------------------
 _mats = {}
+_imgs = {}
 
 
 def hex_rgba(h, a=1.0):
@@ -120,6 +123,66 @@ def palette():
     }
 
 
+
+# --------------------------------------------------------------------------
+# PBR texture plumbing
+# --------------------------------------------------------------------------
+def make_image(name, arr, srgb):
+    if name in _imgs:
+        return _imgs[name]
+    h, w = arr.shape[:2]
+    img = bpy.data.images.new(name, w, h, alpha=False)
+    # NB: colour space must be set BEFORE the pixels are written. Changing it afterwards (or calling
+    # update()/pack()) throws away a generated buffer and the texture exports as solid black.
+    img.colorspace_settings.name = "sRGB" if srgb else "Non-Color"
+    rgba = np.ones((h, w, 4), np.float32)
+    rgba[..., :3] = arr
+    img.pixels.foreach_set(rgba.ravel())
+    check = np.array(img.pixels[:16]).reshape(-1, 4)[:, :3]
+    assert check.max() > 0.0, "texture %s came out black" % name
+    _imgs[name] = img
+    return img
+
+
+def make_set(name, maps):
+    return {"albedo": make_image(name + "_albedo", maps["albedo"], True),
+            "orm": make_image(name + "_orm", maps["orm"], False),
+            "normal": make_image(name + "_normal", maps["normal"], False)}
+
+
+def pbr_tex(name, imgs, normal_strength=1.0):
+    """Principled BSDF wired the way the glTF exporter wants it: albedo, ORM (G=rough, B=metal), normal map."""
+    if name in _mats:
+        return _mats[name]
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+
+    def tex(img, y):
+        n = nt.nodes.new("ShaderNodeTexImage")
+        n.image = img
+        n.location = (-700, y)
+        return n
+
+    a = tex(imgs["albedo"], 300)
+    nt.links.new(a.outputs["Color"], bsdf.inputs["Base Color"])
+    o = tex(imgs["orm"], 0)
+    sep = nt.nodes.new("ShaderNodeSeparateColor")
+    sep.location = (-420, 0)
+    nt.links.new(o.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+    nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
+    n_ = tex(imgs["normal"], -300)
+    nm = nt.nodes.new("ShaderNodeNormalMap")
+    nm.location = (-420, -300)
+    nm.inputs["Strength"].default_value = normal_strength
+    nt.links.new(n_.outputs["Color"], nm.inputs["Color"])
+    nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+    _mats[name] = m
+    return m
+
+
 # --------------------------------------------------------------------------
 # Geometry builder (bmesh, everything baked in armature/world space)
 # --------------------------------------------------------------------------
@@ -139,10 +202,11 @@ def deg(*a):
 class Part:
     """A single mesh object made from several primitives sharing one material."""
 
-    def __init__(self, name, material, smooth=False):
+    def __init__(self, name, material, smooth=False, tile=0.25):
         self.name = name
         self.material = material
         self.smooth = smooth
+        self.tile = tile            # metres covered by one texture repeat
         self.bm = bmesh.new()
 
     def _merge(self, tmp):
@@ -218,9 +282,31 @@ class Part:
             self._merge(tmp)
         return self
 
+    def _project_uv(self):
+        """Box projection: each face uses the plane of its dominant normal axis. 1 texture = self.tile metres."""
+        bm = self.bm
+        for key in list(bm.loops.layers.uv.keys()):
+            bm.loops.layers.uv.remove(bm.loops.layers.uv[key])
+        uv = bm.loops.layers.uv.new("UVMap")
+        bm.normal_update()
+        k = 1.0 / self.tile
+        for f in bm.faces:
+            n = f.normal
+            ax = max(range(3), key=lambda i: abs(n[i]))
+            for lp in f.loops:
+                p = lp.vert.co
+                if ax == 0:
+                    u, v = p.y, p.z
+                elif ax == 1:
+                    u, v = p.x, p.z
+                else:
+                    u, v = p.y, p.x       # streaks run along the model's Y (barrel) axis
+                lp[uv].uv = (u * k, v * k)
+
     def build(self):
         for f in self.bm.faces:
             f.smooth = self.smooth
+        self._project_uv()
         me = bpy.data.meshes.new(self.name)
         self.bm.to_mesh(me)
         self.bm.free()
@@ -242,6 +328,7 @@ def rot_matrix(rot):
 def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     _mats.clear()
+    _imgs.clear()
     sc = bpy.context.scene
     sc.render.fps = FPS
     sc.frame_start = 1
@@ -270,6 +357,7 @@ class Rig:
         self.names = [b[0] for b in bones]
         self.animated = set()
         self.actions = []
+        self.rest = {}              # bone -> {'loc','rot','scale'} parked pose used for the auto rest keys
 
     def skin(self, ob, bone):
         vg = ob.vertex_groups.new(name=bone)
@@ -309,6 +397,10 @@ class Rig:
             # rest keys for every bone that any action touches
             for bn in self.animated:
                 pb = arm.pose.bones[bn]
+                r_ = self.rest.get(bn, {})
+                pb.location = r_.get("loc", (0, 0, 0))
+                pb.rotation_euler = deg(*r_.get("rot", (0, 0, 0)))
+                pb.scale = r_.get("scale", (1, 1, 1))
                 for prop in ("location", "rotation_euler", "scale"):
                     pb.keyframe_insert(prop, frame=f(0.0), group=bn)
                     pb.keyframe_insert(prop, frame=f(length), group=bn)
@@ -389,82 +481,183 @@ def empty(name, loc, parent=None):
 
 
 # ==========================================================================
-# MODEL: viewmodel pistol "SYSCALL-9"  (with hand + fluffy cardigan sleeve)
+# MODEL: viewmodel pistol "SYSCALL-9"  (PBR textured, support hand, cardigan sleeves)
 # ==========================================================================
+def weapon_materials():
+    import textures as TX
+    M = {}
+    M["steel"] = pbr_tex("w_steel", make_set("w_steel", TX.brushed_steel()), 0.8)
+    M["dark"] = pbr_tex("w_dark", make_set("w_dark", TX.dark_anodized()), 0.6)
+    M["lav"] = pbr_tex("w_lav", make_set("w_lav", TX.lav_anodized()), 0.6)
+    M["polymer"] = pbr_tex("w_polymer", make_set("w_polymer", TX.polymer()), 1.0)
+    M["rubber"] = pbr_tex("w_rubber", make_set("w_rubber", TX.rubber_grip()), 1.0)
+    pink = make_set("w_knit_pink", TX.knit())
+    M["knit_pink"] = pbr_tex("w_knit_pink", pink, 1.0)
+    cream = dict(pink)                                  # share the normal + ORM images
+    cream["albedo"] = make_image("w_knit_cream_albedo", TX.knit(base=(0.99, 0.93, 0.96))["albedo"], True)
+    M["knit_cream"] = pbr_tex("w_knit_cream", cream, 1.0)
+    M["skin"] = pbr_tex("w_skin", make_set("w_skin", TX.skin()), 0.4)
+    M["detail"] = mat("w_detail", "#16161f", 0.2, 0.7)
+    M["glass"] = mat("w_glass", "#0a0a14", 0.0, 0.05)
+    return M
+
+
 def build_weapon(out):
     reset()
     P = palette()
+    W = weapon_materials()
 
     bones = [
         ("root", (0, 0, -0.02), None),
         ("slide", (0, -0.04, 0.04), "root"),
         ("mag", (0, -0.02, -0.08), "root"),
         ("trigger", (0, 0.012, -0.004), "root"),
+        ("index", (0.017, -0.012, -0.012), "root"),
+        ("slidestop", (-0.0165, -0.004, 0.016), "root"),
+        ("magrel", (-0.0165, -0.012, -0.005), "root"),
         ("charm", (0, -0.060, -0.092), "root"),
+        ("lhand", (-0.01, -0.03, -0.13), "root"),
+        ("lmag", (0, -0.03, -0.16), "lhand"),
     ]
     rig = Rig("WeaponRig", bones)
+    OFF = (-0.13, -0.06, -0.34)                       # support hand parked below the screen
+    rig.rest["lhand"] = {"loc": OFF, "rot": (20, 0, -25)}
+    rig.rest["lmag"] = {"scale": (0.001, 0.001, 0.001)}
 
-    tilt = deg(-12, 0, 0)                    # grip rake
-    GC = Vector((0, -0.012, -0.045))         # grip centre
+    tilt = deg(-12, 0, 0)
+    GC = Vector((0, -0.012, -0.045))
     Rg = Euler(tilt, "XYZ").to_matrix()
 
-    def gp(x, y, z):                         # grip-local -> model space
+    def gp(x, y, z):                                   # grip-local -> model space
         return tuple(GC + Rg @ Vector((x, y, z)))
 
-    # --- slide (silver) ---------------------------------------------------
-    slide = Part("Slide", P["silver"])
-    slide.box((0, 0.055, 0.039), (0.028, 0.19, 0.030), bevel=0.003)
-    rig.skin(slide.build(), "slide")
+    def lg(x, y, z):                                   # grip-local, for the fresh mag held 7 cm below the well
+        return gp(x, y, z)
 
-    sd = Part("SlideDetail", P["graphite"])
-    for i in range(6):                       # rear serrations
-        sd.box((0, -0.028 + i * 0.0075, 0.040), (0.0305, 0.0028, 0.022))
-    sd.box((0, -0.036, 0.0585), (0.012, 0.010, 0.006), bevel=0.001)   # rear sight
-    sd.box((0, 0.0, 0.0585), (0.016, 0.004, 0.005))
+    def limb(part, p1, p2, r, segs=14, ends=True):
+        part.rod(p1, p2, r, segs=segs)
+        if ends:
+            part.sphere(p1, r, segs=14)
+            part.sphere(p2, r, segs=14)
+
+    def ring(part, c, d, r, thick, segs=28):
+        q = Vector(d).normalized().to_track_quat("Z", "Y")
+        part.cyl(c, r, thick, rot=q, segs=segs)
+
+    # ---- slide ----------------------------------------------------------------
+    s = Part("Slide", W["steel"], tile=0.12)
+    s.box((0, 0.055, 0.039), (0.028, 0.19, 0.030), bevel=0.004, segs=3)
+    rig.skin(s.build(), "slide")
+
+    sd = Part("SlideDetail", W["detail"], tile=0.05)
+    for i in range(6):
+        sd.box((0, -0.028 + i * 0.0075, 0.040), (0.0305, 0.0028, 0.022))     # rear serrations
+    for i in range(4):
+        sd.box((0, 0.102 + i * 0.0075, 0.040), (0.0305, 0.0026, 0.020))      # front serrations
+    sd.box((0.0143, 0.056, 0.0435), (0.0012, 0.040, 0.012))                  # ejection port
     rig.skin(sd.build(), "slide")
 
     sa = Part("SlideAccent", P["pink"])
-    sa.box((0, 0.058, 0.0545), (0.007, 0.17, 0.0015))
-    sa.box((0.0141, 0.07, 0.039), (0.0012, 0.12, 0.004))
-    sa.box((-0.0141, 0.07, 0.039), (0.0012, 0.12, 0.004))
+    sa.box((0, 0.088, 0.0545), (0.007, 0.115, 0.0015))
+    sa.box((0.0141, 0.075, 0.032), (0.0012, 0.10, 0.004))
+    sa.box((-0.0141, 0.075, 0.032), (0.0012, 0.10, 0.004))
     rig.skin(sa.build(), "slide")
 
     sg = Part("SightGlow", P["glow_pink"])
-    sg.box((0, 0.14, 0.0605), (0.004, 0.006, 0.008))
+    sg.box((0, 0.143, 0.0575), (0.004, 0.006, 0.006))
     rig.skin(sg.build(), "slide")
 
-    # --- frame / barrel / trigger guard (graphite) ---------------------------
-    fr = Part("Frame", P["graphite"])
-    fr.box((0, 0.03, 0.008), (0.030, 0.16, 0.026), bevel=0.003)
-    fr.cyl((0, 0.162, 0.040), 0.0072, 0.040, rot=deg(-90, 0, 0), segs=20)       # barrel tip
-    fr.box((0, 0.034, -0.0225), (0.008, 0.042, 0.004), bevel=0.001)             # guard bottom
-    fr.box((0, 0.0545, -0.011), (0.008, 0.004, 0.028), bevel=0.001)             # guard front
-    # grip shell: side panels + straps (hollow so the mag can leave it)
+    # red-dot optic
+    ob = Part("Optic", W["dark"], tile=0.06)
+    ob.box((0, -0.010, 0.064), (0.026, 0.040, 0.018), bevel=0.003, segs=2)
+    rig.skin(ob.build(), "slide")
+    om = Part("OpticMount", W["lav"], tile=0.06)
+    om.box((0, -0.010, 0.0555), (0.030, 0.044, 0.003), bevel=0.001)
+    rig.skin(om.build(), "slide")
+    og = Part("OpticGlass", W["glass"], smooth=True)
+    og.cyl((0, -0.0305, 0.064), 0.0072, 0.0016, rot=deg(-90, 0, 0), segs=24)
+    og.cyl((0, 0.0105, 0.064), 0.0072, 0.0016, rot=deg(-90, 0, 0), segs=24)
+    rig.skin(og.build(), "slide")
+    od = Part("OpticDot", P["glow_pink"], smooth=True)
+    od.sphere((0, -0.0317, 0.064), 0.0012, segs=10)
+    rig.skin(od.build(), "slide")
+
+    # ---- frame -----------------------------------------------------------------
+    fr = Part("Frame", W["polymer"], tile=0.08)
+    fr.box((0, 0.03, 0.008), (0.030, 0.16, 0.026), bevel=0.003, segs=3)
+    P0, C, P2 = (0.058, -0.002), (0.066, -0.032), (0.013, -0.016)         # curved trigger guard
+    pts = []
+    for i in range(9):
+        t = i / 8.0
+        pts.append(((1 - t) ** 2 * P0[0] + 2 * (1 - t) * t * C[0] + t * t * P2[0],
+                    (1 - t) ** 2 * P0[1] + 2 * (1 - t) * t * C[1] + t * t * P2[1]))
+    for a, b in zip(pts, pts[1:]):
+        ln = math.hypot(b[0] - a[0], b[1] - a[1])
+        ang = math.atan2(b[1] - a[1], b[0] - a[0])
+        fr.box((0, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2), (0.013, ln + 0.0012, 0.0042), rot=(ang, 0, 0), bevel=0.0008)
     for sx in (-1, 1):
         fr.box(gp(sx * 0.012, 0, 0), (0.006, 0.045, 0.085), rot=tilt, bevel=0.0015)
     fr.box(gp(0, -0.0195, 0), (0.03, 0.006, 0.085), rot=tilt, bevel=0.0015)
     fr.box(gp(0, 0.0195, 0), (0.03, 0.006, 0.085), rot=tilt, bevel=0.0015)
+    fr.box(gp(0, 0, -0.0405), (0.037, 0.052, 0.006), rot=tilt, bevel=0.0015)   # magwell flare
+    fr.box((0, 0.088, -0.0075), (0.021, 0.050, 0.005), bevel=0.0008)           # picatinny rail
     rig.skin(fr.build(), "root")
 
-    gpnl = Part("GripPanels", P["pink"])
+    fd = Part("FrameDetail", W["detail"], tile=0.05)
+    for i in range(5):
+        fd.box((0, 0.068 + i * 0.0105, -0.0075), (0.0216, 0.0032, 0.0056))     # rail slots
+    for i in range(3):
+        fd.box(gp(0, 0.0236, -0.02 - i * 0.012), (0.026, 0.0008, 0.0035), rot=tilt)   # frontstrap grooves
+    rig.skin(fd.build(), "root")
+
+    br = Part("Barrel", W["dark"], tile=0.05, smooth=True)
+    br.cyl((0, 0.121, 0.040), 0.0072, 0.122, rot=deg(-90, 0, 0), segs=24)
+    rig.skin(br.build(), "root")
+    cp = Part("Compensator", W["lav"], tile=0.05, smooth=True)
+    cp.cyl((0, 0.176, 0.040), 0.0092, 0.009, rot=deg(-90, 0, 0), segs=24)
+    cp.cyl((0, 0.1855, 0.040), 0.0092, 0.006, rot=deg(-90, 0, 0), segs=24)
+    cp.cyl((-0.0158, 0.034, 0.014), 0.0046, 0.004, rot=deg(0, 90, 0), segs=20)   # takedown lever
+    rig.skin(cp.build(), "root")
+
+    gpn = Part("GripPanels", W["rubber"], tile=0.06)
     for sx in (-1, 1):
-        gpnl.box(gp(sx * 0.0155, 0, -0.002), (0.0025, 0.036, 0.07), rot=tilt, bevel=0.001)
-    rig.skin(gpnl.build(), "root")
+        gpn.box(gp(sx * 0.0155, 0, -0.002), (0.0025, 0.036, 0.07), rot=tilt, bevel=0.001)
+    gpn.box(gp(0, 0.0222, -0.002), (0.024, 0.0016, 0.07), rot=tilt, bevel=0.0006)
+    gpn.box(gp(0, -0.0222, -0.002), (0.024, 0.0016, 0.07), rot=tilt, bevel=0.0006)
+    rig.skin(gpn.build(), "root")
 
-    # --- magazine ----------------------------------------------------------
-    mb = Part("MagBody", P["dark"])
-    mb.box(gp(0, 0, 0.0), (0.018, 0.030, 0.085), rot=tilt, bevel=0.001)
-    rig.skin(mb.build(), "mag")
-    mp = Part("MagBase", P["lav"])
-    mp.box(gp(0, 0, -0.0475), (0.026, 0.044, 0.010), rot=tilt, bevel=0.002)
-    rig.skin(mp.build(), "mag")
-
-    # --- trigger -----------------------------------------------------------
-    tr = Part("Trigger", P["silver"])
+    # ---- controls --------------------------------------------------------------
+    tr = Part("Trigger", W["steel"], tile=0.04)
     tr.box((0, 0.014, -0.010), (0.004, 0.007, 0.020), rot=deg(12, 0, 0), bevel=0.0008)
+    tr.box((0, 0.0105, -0.0065), (0.0018, 0.0016, 0.010), rot=deg(12, 0, 0))      # safety blade
     rig.skin(tr.build(), "trigger")
 
-    # --- heart charm on a chain --------------------------------------------
+    ss = Part("SlideStop", W["lav"], tile=0.04)
+    ss.box((-0.0172, 0.013, 0.016), (0.003, 0.034, 0.005), bevel=0.0008)
+    ss.box((-0.0178, 0.030, 0.0165), (0.004, 0.008, 0.007), bevel=0.0008)
+    rig.skin(ss.build(), "slidestop")
+
+    mr = Part("MagRelease", W["lav"], tile=0.04, smooth=True)
+    mr.cyl((-0.0166, -0.012, -0.005), 0.0045, 0.004, rot=deg(0, 90, 0), segs=20)
+    rig.skin(mr.build(), "magrel")
+
+    # ---- magazines (real + the fresh one in the support hand) ----------------------
+    def mag_parts(prefix, dz, bone):
+        mb = Part(prefix + "Body", W["dark"], tile=0.06)
+        mb.box(gp(0, 0, dz), (0.018, 0.030, 0.085), rot=tilt, bevel=0.001)
+        rig.skin(mb.build(), bone)
+        md = Part(prefix + "Holes", W["detail"], tile=0.05)
+        for k in (-0.022, -0.004, 0.014):
+            md.box(gp(-0.0092, 0, dz + k), (0.0012, 0.008, 0.004), rot=tilt)
+        rig.skin(md.build(), bone)
+        mp = Part(prefix + "Base", W["lav"], tile=0.06)
+        mp.box(gp(0, 0, dz - 0.0475), (0.026, 0.044, 0.010), rot=tilt, bevel=0.002)
+        rig.skin(mp.build(), bone)
+
+    mag_parts("Mag", 0.0, "mag")
+    mag_parts("FreshMag", -0.085, "lmag")
+
+    # ---- charm ------------------------------------------------------------------
     ch = Part("CharmChain", P["silver"])
     ch.rod((0, -0.060, -0.092), (0, -0.064, -0.118), 0.0012, segs=6)
     rig.skin(ch.build(), "charm")
@@ -472,69 +665,146 @@ def build_weapon(out):
     ht.heart((0, -0.065, -0.128), 0.014, thickness=0.004)
     rig.skin(ht.build(), "charm")
 
-    # --- hand + oversized cardigan sleeve ------------------------------------
-    hand = Part("Hand", P["skin"], smooth=True)
-    hand.box((0, -0.050, -0.035), (0.040, 0.028, 0.070), rot=tilt, bevel=0.009, segs=3)   # palm
-    for i, z in enumerate((-0.026, -0.044, -0.062)):                                        # fingers
-        hand.box((0, 0.021, z - i * 0.0015), (0.036, 0.020, 0.016), rot=tilt, bevel=0.006, segs=3)
-    hand.box((0.0215, 0.020, 0.001), (0.012, 0.046, 0.012), bevel=0.005, segs=3)            # index
-    hand.box((-0.026, 0.004, -0.012), (0.014, 0.050, 0.016), rot=deg(10, 0, -8), bevel=0.006, segs=3)  # thumb
+    # ---- shooting hand + cardigan sleeve ----------------------------------------------
+    hand = Part("Hand", W["skin"], smooth=True, tile=0.1)
+    hand.box((0, -0.050, -0.035), (0.040, 0.028, 0.070), rot=tilt, bevel=0.010, segs=3)
+    for z in (-0.022, -0.039, -0.056):
+        limb(hand, gp(-0.017, 0.0285, z), gp(0.016, 0.0285, z), 0.0078)
+    limb(hand, gp(-0.030, -0.032, -0.016), gp(-0.019, 0.010, 0.003), 0.0085)       # thumb
     rig.skin(hand.build(), "root")
 
-    sleeve = Part("Sleeve", P["knit_pink"], smooth=True)
-    sleeve.cyl((0, -0.125, -0.052), 0.030, 0.155, rot=deg(-90 - 8, 0, 0), segs=28, r2=0.030)
+    idx = Part("IndexFinger", W["skin"], smooth=True, tile=0.1)
+    limb(idx, (0.017, -0.012, -0.012), (0.012, 0.002, -0.0125), 0.0072)
+    limb(idx, (0.012, 0.002, -0.0125), (0.004, 0.0125, -0.0105), 0.0068)
+    rig.skin(idx.build(), "index")
+
+    sleeve = Part("Sleeve", W["knit_pink"], smooth=True, tile=0.12)
+    sleeve.cyl((0, -0.125, -0.052), 0.030, 0.155, rot=deg(-90 - 8, 0, 0), segs=28)
     sleeve.cyl((0, -0.20, -0.07), 0.044, 0.10, rot=deg(-90 - 8, 0, 0), segs=28, r2=0.030)
     rig.skin(sleeve.build(), "root")
-
-    cuff = Part("SleeveCuff", P["knit_cream"], smooth=True)
+    cuff = Part("SleeveCuff", W["knit_cream"], smooth=True, tile=0.12)
     for i in range(4):
-        cuff.cyl((0, -0.066 - i * 0.0068, -0.0455 - i * 0.0010), 0.0345, 0.0062,
-                 rot=deg(-90 - 8, 0, 0), segs=28)
+        cuff.cyl((0, -0.066 - i * 0.0068, -0.0455 - i * 0.0010), 0.0345, 0.0062, rot=deg(-90 - 8, 0, 0), segs=28)
     rig.skin(cuff.build(), "root")
 
-    rig.attach(empty("Muzzle", (0, 0.186, 0.040)))
+    # ---- support hand (built at the "about to insert" pose; animation parks it off-screen) ----
+    lh = Part("LHand", W["skin"], smooth=True, tile=0.1)
+    lh.box(lg(-0.030, -0.004, -0.112), (0.028, 0.046, 0.050), rot=tilt, bevel=0.009, segs=3)
+    for z, yy in ((-0.098, 0.0215), (-0.114, 0.0215), (-0.131, 0.0295)):
+        limb(lh, lg(-0.017, yy, z), lg(0.012, yy, z), 0.0075)
+    limb(lh, lg(-0.026, -0.020, -0.104), lg(0.009, -0.0215, -0.104), 0.008)        # thumb behind the mag
+    rig.skin(lh.build(), "lhand")
+    ls = Part("LSleeve", W["knit_pink"], smooth=True, tile=0.12)
+    a, b = Vector(lg(-0.045, 0.0, -0.118)), Vector(lg(-0.20, 0.010, -0.20))
+    ls.rod(a, b, 0.033, segs=28)
+    rig.skin(ls.build(), "lhand")
+    lc = Part("LCuff", W["knit_cream"], smooth=True, tile=0.12)
+    d = (b - a).normalized()
+    for i in range(4):
+        ring(lc, a + d * (0.004 + i * 0.0068), d, 0.0355, 0.0062)
+    rig.skin(lc.build(), "lhand")
 
-    # ---- animations -----------------------------------------------------------
-    rig.action("idle", {
-        "root": {"loc": [(0, (0, 0, 0)), (1.0, (0, 0, 0.0025)), (2.0, (0, 0, 0))],
-                 "rot": [(0, (0, 0, 0)), (1.0, (0.6, 0, 0.3)), (2.0, (0, 0, 0))]},
-        "charm": {"rot": [(0, (0, 0, 0)), (0.5, (8, 0, 5)), (1.0, (0, 0, 0)),
-                          (1.5, (-8, 0, -5)), (2.0, (0, 0, 0))]},
-    }, 2.0)
+    rig.attach(empty("Muzzle", (0, 0.192, 0.040)))
 
-    rig.action("fire", {
-        "root": {"loc": [(0, (0, 0, 0)), (0.025, (0, -0.022, 0.002)), (0.18, (0, 0, 0))],
-                 "rot": [(0, (0, 0, 0)), (0.025, (7, 0, 1.5)), (0.18, (0, 0, 0))]},
-        "slide": {"loc": [(0, (0, 0, 0)), (0.02, (0, -0.046, 0)), (0.10, (0, 0, 0))]},
-        "trigger": {"rot": [(0, (0, 0, 0)), (0.02, (-22, 0, 0)), (0.09, (0, 0, 0))]},
-        "charm": {"rot": [(0, (0, 0, 0)), (0.04, (35, 0, 10)), (0.14, (-14, 0, -4)), (0.18, (0, 0, 0))]},
-    }, 0.18)
+    # ============================ animations ======================================
+    Z3 = (0, 0, 0)
+    BACK = (0, -0.046, 0)
 
-    rig.action("reload", {
-        "root": {
-            "loc": [(0, (0, 0, 0)), (0.25, (0.02, -0.012, -0.035)), (0.95, (0.02, -0.012, -0.035)),
-                    (1.2, (0.01, -0.005, -0.012)), (1.5, (0, 0, 0))],
-            "rot": [(0, (0, 0, 0)), (0.25, (-22, 12, 24)), (0.95, (-22, 12, 24)),
-                    (1.15, (-8, 6, 10)), (1.5, (0, 0, 0))],
-        },
-        "mag": {
-            "loc": [(0, (0, 0, 0)), (0.30, (0, 0, 0)), (0.38, (0, 0, -0.025)), (0.58, (0, 0, -0.24)),
-                    (0.60, (0, 0, -0.24)), (0.72, (0, 0, -0.16)), (0.74, (0, 0, -0.16)),
-                    (0.98, (0, 0, 0)), (1.5, (0, 0, 0))],
-            "scale": [(0, (1, 1, 1)), (0.58, (1, 1, 1)), (0.60, (0.001, 0.001, 0.001)),
-                      (0.72, (0.001, 0.001, 0.001)), (0.74, (1, 1, 1)), (1.5, (1, 1, 1))],
-        },
-        "slide": {"loc": [(0, (0, 0, 0)), (1.05, (0, 0, 0)), (1.15, (0, -0.042, 0)), (1.24, (0, 0, 0)),
-                          (1.5, (0, 0, 0))]},
-        "charm": {"rot": [(0, (0, 0, 0)), (0.3, (25, 0, 8)), (0.7, (-15, 0, -6)), (1.1, (12, 0, 4)),
-                          (1.5, (0, 0, 0))]},
-    }, 1.5)
+    def sway(period, amp):
+        k = period / 4.0
+        return [(0, Z3), (k, (amp, 0, amp * 0.7)), (2 * k, Z3), (3 * k, (-amp, 0, -amp * 0.7)), (period, Z3)]
+
+    def idle(empty_slide):
+        tr_ = {
+            "root": {"loc": [(0, Z3), (1.5, (0.0004, 0, 0.0016)), (3.0, Z3)],
+                     "rot": [(0, Z3), (1.5, (0.5, 0.15, 0.25)), (3.0, Z3)]},
+            "charm": {"rot": sway(3.0, 6)},
+        }
+        if empty_slide:
+            tr_["slide"] = {"loc": [(0, BACK), (3.0, BACK)]}
+            tr_["slidestop"] = {"rot": [(0, (14, 0, 0)), (3.0, (14, 0, 0))]}
+        return tr_
+
+    rig.action("idle", idle(False), 3.0)
+    rig.action("idle_empty", idle(True), 3.0)
 
     rig.action("draw", {
-        "root": {"loc": [(0, (0.03, -0.06, -0.28)), (0.35, (0, 0.005, 0.004)), (0.5, (0, 0, 0))],
-                 "rot": [(0, (-55, 10, 18)), (0.35, (3, -1, -1)), (0.5, (0, 0, 0))]},
-        "charm": {"rot": [(0, (40, 0, 14)), (0.35, (-18, 0, -6)), (0.5, (0, 0, 0))]},
-    }, 0.5)
+        "root": {"loc": [(0, (0.05, -0.06, -0.30)), (0.34, (-0.002, 0.008, 0.006)), (0.46, (0.001, -0.002, -0.001)), (0.6, Z3)],
+                 "rot": [(0, (-62, 14, 26)), (0.34, (5, -2, -2.5)), (0.46, (-1, 0.5, 0.5)), (0.6, Z3)]},
+        "slide": {"loc": [(0, Z3), (0.30, (0, -0.012, 0)), (0.40, Z3), (0.6, Z3)]},
+        "charm": {"rot": [(0, (45, 0, 16)), (0.34, (-20, 0, -8)), (0.6, Z3)]},
+    }, 0.6)
+
+    def fire(last):
+        L = 0.4 if last else 0.18
+        t_ = {
+            "root": {"loc": [(0, Z3), (0.025, (0, -0.022, 0.002)), (0.18, Z3), (L, Z3)],
+                     "rot": [(0, Z3), (0.025, (6.5, 0, 1.2)), (0.10, (-0.6, 0, -0.2)), (0.18, Z3), (L, Z3)]},
+            "trigger": {"rot": [(0, Z3), (0.01, (-22, 0, 0)), (0.08, Z3), (L, Z3)]},
+            "index": {"loc": [(0, Z3), (0.01, (0, -0.004, 0)), (0.08, Z3), (L, Z3)]},
+            "charm": {"rot": [(0, Z3), (0.04, (35, 0, 10)), (0.14, (-14, 0, -4)), (0.18, Z3), (L, Z3)]},
+        }
+        if last:
+            t_["slide"] = {"loc": [(0, Z3), (0.02, BACK), (0.05, (0, -0.0455, 0)), (L, BACK)]}
+            t_["slidestop"] = {"rot": [(0, Z3), (0.04, (14, 0, 0)), (L, (14, 0, 0))]}
+        else:
+            t_["slide"] = {"loc": [(0, Z3), (0.02, BACK), (0.10, Z3), (L, Z3)]}
+        return t_, L
+
+    t_, L = fire(False)
+    rig.action("fire", t_, L)
+    t_, L = fire(True)
+    rig.action("fire_last", t_, L)
+
+    rig.action("dry", {
+        "trigger": {"rot": [(0, Z3), (0.03, (-22, 0, 0)), (0.10, Z3), (0.14, Z3)]},
+        "index": {"loc": [(0, Z3), (0.03, (0, -0.004, 0)), (0.10, Z3), (0.14, Z3)]},
+        "root": {"rot": [(0, Z3), (0.03, (-0.8, 0, 0)), (0.12, Z3), (0.14, Z3)]},
+    }, 0.14)
+
+    def reload(empty_):
+        L = 2.0 if empty_ else 1.75
+        tilt_loc, tilt_rot = (0.018, -0.010, -0.030), (-16, 9, 22)
+        t_ = {
+            "root": {
+                "loc": [(0, Z3), (0.28, tilt_loc), (1.20, tilt_loc), (1.50, Z3), (L, Z3)],
+                "rot": [(0, Z3), (0.28, tilt_rot), (1.04, tilt_rot), (1.08, (-19, 9, 23)), (1.16, tilt_rot),
+                        (1.20, tilt_rot), (1.50, Z3), (L, Z3)],
+            },
+            "magrel": {"loc": [(0, Z3), (0.26, Z3), (0.30, (0.0025, 0, 0)), (0.42, Z3), (L, Z3)]},
+            "mag": {
+                "loc": [(0, Z3), (0.31, Z3), (0.40, (0, 0, -0.035)), (0.60, (0, 0, -0.30)), (0.62, Z3), (L, Z3)],
+                "scale": [(0, (1, 1, 1)), (0.59, (1, 1, 1)), (0.60, (0.001,) * 3), (1.05, (0.001,) * 3),
+                          (1.06, (1, 1, 1)), (L, (1, 1, 1))],
+            },
+            "lmag": {"scale": [(0, (0.001,) * 3), (0.33, (0.001,) * 3), (0.34, (1, 1, 1)), (1.05, (1, 1, 1)),
+                               (1.06, (0.001,) * 3), (L, (0.001,) * 3)]},
+            "lhand": {
+                "loc": [(0, OFF), (0.30, OFF), (0.66, Z3), (0.90, (0, 0.001, 0)), (1.04, (0, 0.0177, 0.0831)),
+                        (1.12, (0, 0.0177, 0.0831)), (1.30, (-0.03, 0.0, 0.0)), (1.52, OFF), (L, OFF)],
+                "rot": [(0, (20, 0, -25)), (0.30, (20, 0, -25)), (0.66, Z3), (1.04, Z3), (1.30, (0, 0, 8)),
+                        (1.52, (20, 0, -25)), (L, (20, 0, -25))],
+            },
+            "charm": {"rot": [(0, Z3), (0.3, (25, 0, 8)), (0.7, (-15, 0, -6)), (1.1, (12, 0, 4)), (1.5, Z3), (L, Z3)]},
+        }
+        if empty_:
+            t_["slide"] = {"loc": [(0, BACK), (1.34, BACK), (1.38, Z3), (1.42, (0, 0.002, 0)), (1.46, Z3), (L, Z3)]}
+            t_["slidestop"] = {"rot": [(0, (14, 0, 0)), (1.30, (14, 0, 0)), (1.34, Z3), (L, Z3)]}
+        return t_, L
+
+    t_, L = reload(False)
+    rig.action("reload", t_, L)
+    t_, L = reload(True)
+    rig.action("reload_empty", t_, L)
+
+    rig.action("inspect", {
+        "root": {"loc": [(0, Z3), (0.5, (-0.02, 0.01, 0.012)), (2.6, (-0.02, 0.01, 0.012)), (3.2, Z3)],
+                 "rot": [(0, Z3), (0.5, (-6, 38, -22)), (1.2, (-6, 52, -30)), (2.0, (8, 25, -12)),
+                         (2.6, (-6, 38, -22)), (3.2, Z3)]},
+        "charm": {"rot": [(0, Z3), (0.5, (30, 0, 14)), (1.0, (-25, 0, -12)), (1.6, (18, 0, 8)), (2.2, (-10, 0, -5)), (3.2, Z3)]},
+        "slide": {"loc": [(0, Z3), (1.40, Z3), (1.50, (0, -0.012, 0)), (1.65, Z3), (3.2, Z3)]},
+        "index": {"loc": [(0, Z3), (0.6, (0, 0.003, 0.004)), (2.5, (0, 0.003, 0.004)), (3.2, Z3)]},
+    }, 3.2)
 
     rig.bake_actions()
     export(out, "weapon", True)

@@ -116,15 +116,25 @@ def gen_shoot():
 
 
 def gen_reload():
-    # timings match the Blender 'reload' action (1.5 s)
+    # timings match the Blender 'reload' action (1.75 s): no rack, the slide stays forward
     ev = [
         (0.30, scale(tick(1300, 0.04, 90), 0.8)),                      # mag release
-        (0.56, mix(scale(thud(110, 0.18, 22), 0.5), scale(tick(900, 0.05, 80), 0.5))),   # mag falls
-        (0.93, mix(scale(thud(150, 0.12, 40), 0.7), scale(tick(2200, 0.03, 160), 0.8))), # mag in
-        (1.13, scale(mix(highpass(noise(0.07), 700), tick(1000, 0.05, 70)), 0.7)),       # rack back
-        (1.22, scale(mix(thud(180, 0.1, 45), tick(2600, 0.03, 200)), 0.9)),              # rack fwd
+        (0.55, mix(scale(thud(110, 0.18, 22), 0.5), scale(tick(900, 0.05, 80), 0.5))),   # mag falls
+        (1.02, mix(scale(thud(150, 0.12, 40), 0.7), scale(tick(2200, 0.03, 160), 0.8))), # mag slaps in
+        (1.28, scale(tick(1800, 0.02, 200), 0.3)),                     # hand lets go
     ]
-    write("reload", place(1.5, ev))
+    write("reload", place(1.75, ev))
+
+
+def gen_reload_empty():
+    # timings match the Blender 'reload_empty' action (2.0 s): slide locked back, released at ~1.35
+    ev = [
+        (0.30, scale(tick(1300, 0.04, 90), 0.8)),
+        (0.55, mix(scale(thud(110, 0.18, 22), 0.5), scale(tick(900, 0.05, 80), 0.5))),
+        (1.02, mix(scale(thud(150, 0.12, 40), 0.7), scale(tick(2200, 0.03, 160), 0.8))),
+        (1.34, mix(scale(thud(180, 0.1, 45), 0.8), scale(tick(2600, 0.03, 200), 0.8), scale(highpass(noise(0.05), 900), 0.5))),  # slide release
+    ]
+    write("reload_empty", place(2.0, ev))
 
 
 def gen_empty():
@@ -287,7 +297,7 @@ def gen_music():
 
 
 def main():
-    gen_shoot(); gen_reload(); gen_empty(); gen_hit(); gen_enemy_shoot(); gen_enemy_die()
+    gen_shoot(); gen_reload(); gen_reload_empty(); gen_empty(); gen_hit(); gen_enemy_shoot(); gen_enemy_die()
     gen_enemy_alert(); gen_hurt(); gen_pickup(); gen_step("step1", 900); gen_step("step2", 700)
     gen_jump(); gen_land(); gen_plate("plate_down", 220, 140); gen_plate("plate_up", 140, 260)
     gen_door(); gen_button(); gen_checkpoint(); gen_win(); gen_death(); gen_charge(); gen_music()

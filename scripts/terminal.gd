@@ -16,6 +16,11 @@ func _ready() -> void:
 	_model = Props.instance_model("res://assets/models/button.glb")
 	add_child(_model)
 	_anim = Game.find_node_of_type(_model, "AnimationPlayer") as AnimationPlayer
+	var scr := _model.find_child("Screen", true, false) as MeshInstance3D
+	if scr != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = load("res://assets/shaders/screen.gdshader") as Shader
+		scr.material_override = sm
 
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
