@@ -6,7 +6,7 @@ signal toast(text: String)
 signal pause_changed(paused: bool)
 
 const SFX_NAMES := [
-	"shoot", "reload", "reload_empty", "empty", "hit", "enemy_shoot", "enemy_die", "enemy_alert",
+	"shoot", "shotgun", "pump", "shell_in", "reload", "reload_empty", "empty", "hit", "enemy_shoot", "enemy_die", "enemy_alert",
 	"hurt", "pickup", "step1", "step2", "jump", "land", "plate_down", "plate_up",
 	"door", "button", "checkpoint", "win", "death", "enemy_charge",
 ]
@@ -96,6 +96,8 @@ func _setup_input() -> void:
 	_key("sens_down", KEY_MINUS)
 	_key("toggle_bhop", KEY_B)
 	_key("inspect", KEY_F)
+	_key("weapon_1", KEY_1)
+	_key("weapon_2", KEY_2)
 	_mouse("fire", MOUSE_BUTTON_LEFT)
 
 

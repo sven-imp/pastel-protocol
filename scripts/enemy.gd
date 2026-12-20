@@ -25,6 +25,7 @@ var _anim: AnimationPlayer
 var _flash_mat: ShaderMaterial
 var _eye_light: OmniLight3D
 var _shape: CollisionShape3D
+var _body: RigidBody3D
 var _attack_cd := 1.2
 var _attacking := false
 var _alerted := false
@@ -238,13 +239,62 @@ func _die() -> void:
 	Game.kills += 1
 	_play("die", 0.05)
 	Game.play_3d("enemy_die", global_position)
-	_start_dissolve()
-	var t := create_tween()
-	t.tween_property(_eye_light, "light_energy", 0.0, 0.9)
 	died.emit(self)
+
+	var push := Vector3.ZERO
+	if is_instance_valid(target):
+		push = (global_position - target.global_position).normalized()
+	_ragdoll(push)
+	var t := create_tween()
+	t.tween_property(_eye_light, "light_energy", 0.0, 2.2)
+	# the body lies around for a moment, then dissolves into pink sparks
+	await get_tree().create_timer(2.6).timeout
+	_start_dissolve()
 	await get_tree().create_timer(0.9).timeout
 	_burst()
+	if is_instance_valid(_body):
+		_body.queue_free()
 	queue_free()
+
+
+## Hand the model over to a free-tumbling RigidBody3D: it is knocked back by the shot, spins,
+## falls under gravity, bounces off the level and slides to rest. It only collides with the
+## world (layer 1), so it never blocks the player or the crates.
+func _ragdoll(push: Vector3) -> void:
+	var scene := get_tree().current_scene
+	if scene == null or _model == null:
+		return
+	_body = RigidBody3D.new()
+	_body.collision_layer = 0
+	_body.collision_mask = 1
+	_body.mass = 4.0
+	_body.linear_damp = 0.4
+	_body.angular_damp = 0.7
+	_body.continuous_cd = true
+	var pm := PhysicsMaterial.new()
+	pm.bounce = 0.45
+	pm.friction = 0.8
+	_body.physics_material_override = pm
+	var cs := CollisionShape3D.new()
+	var sph := SphereShape3D.new()
+	sph.radius = 0.5
+	cs.shape = sph
+	_body.add_child(cs)
+	scene.add_child(_body)
+	_body.global_transform = global_transform
+	# move the model (and its eye light) across, keeping the same world pose
+	var mt := _model.global_transform
+	remove_child(_model)
+	_body.add_child(_model)
+	_model.global_transform = mt
+	if _eye_light != null:
+		var lt := _eye_light.global_transform
+		remove_child(_eye_light)
+		_body.add_child(_eye_light)
+		_eye_light.global_transform = lt
+	var kick := push * 7.0 + Vector3.UP * 3.0
+	_body.linear_velocity = kick
+	_body.angular_velocity = Vector3(randf_range(-6.0, 6.0), randf_range(-4.0, 4.0), randf_range(-6.0, 6.0))
 
 
 static func _get_noise() -> NoiseTexture2D:
@@ -313,5 +363,5 @@ func _burst() -> void:
 	p.mesh = m
 	p.emitting = true
 	scene.add_child(p)
-	p.global_position = global_position
+	p.global_position = _body.global_position if is_instance_valid(_body) else global_position
 	get_tree().create_timer(1.6).timeout.connect(p.queue_free)

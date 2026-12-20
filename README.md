@@ -20,7 +20,8 @@ The `.glb` and `.wav` files are already generated and included.
 | CTRL / C | crouch |
 | SHIFT | walk |
 | LMB / R | fire / reload |
-| F | inspect the pistol |
+| F | inspect the weapon |
+| 1 / 2 / mouse wheel | pistol / shotgun |
 | E | use / pick up crate (LMB while carrying = throw) |
 | - / = | sensitivity |
 | ESC | pause |
@@ -40,6 +41,7 @@ Pickups: Thai tea can = health, wrapped candy = ammo.
 | model | animations |
 |---|---|
 | `weapon.glb` (pistol + hand + cardigan sleeve + heart charm) | idle, idle_empty, draw, fire, fire_last (slide locks back), dry, reload, reload_empty (slide release), inspect. Full PBR: brushed-steel slide, anodised frame, stippled grips, knit sleeve (albedo + ORM + normal maps from `blender/textures.py`) |
+| `shotgun.glb` (SYSCALL-12 pump shotgun, same cardigan sleeves) | idle, draw, fire, pump, dry, reload_start, reload_shell (one per shell), reload_end, inspect |
 | `drone.glb` (the Daemon: imp-drone with bat wings and heart-tipped tail) | idle, attack, hit, die. PBR: painted panelled shell, gunmetal hull, lacquered horns, veined wing membranes |
 | `door.glb` | open, close |
 | `plate.glb` | down, up |

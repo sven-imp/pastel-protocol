@@ -8,12 +8,33 @@ extends Node
 signal ammo_changed(mag: int, reserve: int)
 signal hit_marker(killed: bool)
 
-@export var damage := 20
-@export var fire_interval := 0.15
-@export var mag_size := 12
-@export var max_reserve := 96
+enum Kind { PISTOL, SHOTGUN }
+
+## Per-weapon tuning. `mag` / `reserve` below always mirror the CURRENT weapon; the others are
+## parked in _mag_store / _res_store while it is holstered.
+const DEFS := {
+	Kind.PISTOL: {
+		"name": "SYSCALL-9", "model": "res://assets/models/weapon.glb", "damage": 20, "interval": 0.15,
+		"mag": 12, "max_reserve": 96, "start_reserve": 48, "pellets": 1, "spread": 0.0035,
+		"recoil": 0.017, "sfx": "shoot", "pos": Vector3(0.2, -0.21, -0.42),
+		"flash_pos": Vector3(0.0, 0.04, -0.2), "flash_size": 0.22, "flash_light": 5.0,
+	},
+	Kind.SHOTGUN: {
+		"name": "SYSCALL-12", "model": "res://assets/models/shotgun.glb", "damage": 9, "interval": 1.0,
+		"mag": 6, "max_reserve": 48, "start_reserve": 18, "pellets": 8, "spread": 0.032,
+		"recoil": 0.05, "sfx": "shotgun", "pos": Vector3(0.17, -0.19, -0.40),
+		"flash_pos": Vector3(0.0, 0.016, -0.63), "flash_size": 0.42, "flash_light": 9.0,
+	},
+}
+
 @export var reload_time := 1.5
-@export var base_spread := 0.0035
+
+var damage := 20
+var fire_interval := 0.15
+var mag_size := 12
+var max_reserve := 96
+var base_spread := 0.0035
+var current := Kind.PISTOL
 
 var mag := 12
 var reserve := 48
@@ -30,6 +51,11 @@ var _vm_cam: Camera3D
 var _vm_root: Node3D
 var _vm_model: Node3D
 var _anim: AnimationPlayer
+var _models: Dictionary = {}
+var _anims: Dictionary = {}
+var _mag_store: Dictionary = {}
+var _res_store: Dictionary = {}
+var _vm_pos := Vector3(0.2, -0.21, -0.42)
 var _flash_light: OmniLight3D
 var _flash_quad: MeshInstance3D
 var _flash_mat: ShaderMaterial
@@ -41,13 +67,17 @@ var _impact_mat: StandardMaterial3D
 var _tracer_mat: StandardMaterial3D
 var _dust_mat: StandardMaterial3D
 
-const VM_POS := Vector3(0.2, -0.21, -0.42)
 
 
 func setup(p: Player, cam: Camera3D) -> void:
 	player = p
 	camera = cam
-	mag = mag_size
+	for k: int in DEFS:
+		_mag_store[k] = DEFS[k].mag
+		_res_store[k] = DEFS[k].start_reserve
+	_apply_cfg()
+	mag = _mag_store[current]
+	reserve = _res_store[current]
 	_build_materials()
 	_build_viewmodel_world()
 	ammo_changed.emit(mag, reserve)
@@ -111,23 +141,29 @@ func _build_viewmodel_world() -> void:
 	_vp.add_child(_flash_light)
 
 	_vm_root = Node3D.new()
-	_vm_root.position = VM_POS
+	_vm_root.position = _vm_pos
 	_vm_root.rotation_degrees = Vector3(0.0, 1.5, 0.0)
 	_vp.add_child(_vm_root)
 
-	var scene := load("res://assets/models/weapon.glb") as PackedScene
-	if scene == null:
-		push_warning("weapon.glb missing - run blender/build_assets.py")
-		return
-	_vm_model = scene.instantiate() as Node3D
-	_vm_root.add_child(_vm_model)
-	_anim = Game.find_node_of_type(_vm_model, "AnimationPlayer") as AnimationPlayer
-	if _anim != null:
-		for loop_name: String in ["idle", "idle_empty"]:
-			if _anim.has_animation(loop_name):
-				_anim.get_animation(loop_name).loop_mode = Animation.LOOP_LINEAR
-		_play("draw")
-		_anim.animation_finished.connect(_on_anim_finished)
+	for k: int in DEFS:
+		var scene := load(DEFS[k].model as String) as PackedScene
+		if scene == null:
+			push_warning("%s missing - run blender/build_assets.py" % DEFS[k].model)
+			continue
+		var m := scene.instantiate() as Node3D
+		m.visible = k == current
+		_vm_root.add_child(m)
+		_models[k] = m
+		var ap := Game.find_node_of_type(m, "AnimationPlayer") as AnimationPlayer
+		if ap != null:
+			for loop_name: String in ["idle", "idle_empty"]:
+				if ap.has_animation(loop_name):
+					ap.get_animation(loop_name).loop_mode = Animation.LOOP_LINEAR
+			ap.animation_finished.connect(_on_anim_finished.bind(k))
+			_anims[k] = ap
+	_vm_model = _models.get(current) as Node3D
+	_anim = _anims.get(current) as AnimationPlayer
+	_play("draw")
 
 	# billboard starburst at the muzzle
 	_flash_mat = ShaderMaterial.new()
@@ -139,9 +175,10 @@ func _build_viewmodel_world() -> void:
 	_flash_quad.mesh = qm
 	_flash_quad.material_override = _flash_mat
 	_flash_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_flash_quad.position = Vector3(0.0, 0.04, -0.2)
+	_flash_quad.position = DEFS[current].flash_pos
 	_flash_quad.visible = false
 	_vm_root.add_child(_flash_quad)
+	_apply_cfg()
 
 
 func _build_materials() -> void:
@@ -164,8 +201,53 @@ func _build_materials() -> void:
 	_decal_tex.height = 64
 
 
+func _apply_cfg() -> void:
+	var c: Dictionary = DEFS[current]
+	damage = c.damage
+	fire_interval = c.interval
+	mag_size = c.mag
+	max_reserve = c.max_reserve
+	base_spread = c.spread
+	_vm_pos = c.pos
+	if _flash_quad != null:
+		_flash_quad.position = c.flash_pos
+		(_flash_quad.mesh as QuadMesh).size = Vector2.ONE * float(c.flash_size)
+
+
+func _sync_store() -> void:
+	_mag_store[current] = mag
+	_res_store[current] = reserve
+
+
+func switch_to(kind: int) -> void:
+	if kind == current or not _models.has(kind) or player.dead or player.held != null:
+		return
+	_reload_token += 1
+	reloading = false
+	_sync_store()
+	(_models[current] as Node3D).visible = false
+	current = kind as Kind
+	_apply_cfg()
+	mag = _mag_store[current]
+	reserve = _res_store[current]
+	(_models[current] as Node3D).visible = true
+	_vm_root.position = _vm_pos + Vector3(0.0, -0.12, 0.0)
+	_anim = _anims.get(current) as AnimationPlayer
+	_cooldown = 0.45
+	_play("draw")
+	Game.toast.emit(String(DEFS[current].name))
+	ammo_changed.emit(mag, reserve)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb != null and mb.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			switch_to(Kind.SHOTGUN if current == Kind.PISTOL else Kind.PISTOL)
+
+
 func _idle_name() -> String:
-	return "idle_empty" if mag <= 0 else "idle"
+	return "idle_empty" if (mag <= 0 and current == Kind.PISTOL) else "idle"
 
 
 func _play(anim_name: String, restart := true) -> void:
@@ -178,7 +260,19 @@ func _play(anim_name: String, restart := true) -> void:
 			_anim.seek(0.0, true)
 
 
-func _on_anim_finished(anim_name: StringName) -> void:
+func _anim_len(clip: String, fallback: float) -> float:
+	if _anim != null and _anim.has_animation(clip):
+		return _anim.get_animation(clip).length
+	return fallback
+
+
+func _on_anim_finished(anim_name: StringName, kind: int) -> void:
+	if kind != current or reloading:
+		return
+	if current == Kind.SHOTGUN and anim_name == &"fire" and mag > 0:
+		_play("pump")
+		Game.play_2d("pump", -3.0)
+		return
 	if anim_name != &"idle" and anim_name != &"idle_empty":
 		_play(_idle_name())
 
@@ -203,8 +297,16 @@ func _process(delta: float) -> void:
 	if player.dead or player.held != null:
 		return
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	if captured and Input.is_action_just_pressed("weapon_1"):
+		switch_to(Kind.PISTOL)
+	if captured and Input.is_action_just_pressed("weapon_2"):
+		switch_to(Kind.SHOTGUN)
+	var interrupt := current == Kind.SHOTGUN and reloading and mag > 0     # shells can be interrupted
 	if captured and player.fire_lockout <= 0.0 and Input.is_action_pressed("fire") \
-			and _cooldown <= 0.0 and not reloading:
+			and _cooldown <= 0.0 and (not reloading or interrupt):
+		if reloading:
+			_reload_token += 1
+			reloading = false
 		_fire()
 	if captured and Input.is_action_just_pressed("reload"):
 		reload()
@@ -231,7 +333,7 @@ func _update_viewmodel(delta: float) -> void:
 	var roll := clampf(-local_vel.x * 0.003, -0.05, 0.05)
 	var lower := Vector3(0.0, -0.02 if player.crouching else 0.0, 0.0)
 
-	var target_pos := VM_POS + sway + bob + air + lower
+	var target_pos := _vm_pos + sway + bob + air + lower
 	_vm_root.position = _vm_root.position.lerp(target_pos, 1.0 - exp(-18.0 * delta))
 	_vm_root.rotation.z = lerpf(_vm_root.rotation.z, roll + sway.x * 1.6, 1.0 - exp(-12.0 * delta))
 	_vm_root.rotation.x = lerpf(_vm_root.rotation.x, sway.y * 1.4, 1.0 - exp(-12.0 * delta))
@@ -256,16 +358,17 @@ func _fire() -> void:
 	mag -= 1
 	_cooldown = fire_interval
 	Game.shots += 1
-	_play("fire_last" if mag == 0 else "fire")
-	Game.play_2d("shoot", -3.0, randf_range(0.96, 1.05))
+	_play("fire_last" if (mag == 0 and current == Kind.PISTOL) else "fire")
+	Game.play_2d(String(DEFS[current].sfx), -3.0, randf_range(0.96, 1.05))
 	_muzzle_flash()
-	player.add_recoil(0.017, randf_range(-0.0015, 0.0015))
+	var rec: float = DEFS[current].recoil
+	player.add_recoil(rec, randf_range(-0.0015, 0.0015) * (rec / 0.017))
 	ammo_changed.emit(mag, reserve)
 	_hitscan()
 
 
 func _muzzle_flash() -> void:
-	_flash_light.light_energy = 5.0
+	_flash_light.light_energy = float(DEFS[current].flash_light)
 	var t := create_tween()
 	t.tween_property(_flash_light, "light_energy", 0.0, 0.06)
 	if _flash_mat != null:
@@ -278,15 +381,32 @@ func _muzzle_flash() -> void:
 
 
 func _hitscan() -> void:
+	var pellets: int = DEFS[current].pellets
+	var multi := pellets > 1
+	var hit := false
+	var killed := false
+	for i in pellets:
+		var r := _trace_pellet(multi)
+		if r > 0:
+			hit = true
+		if r == 2:
+			killed = true
+	if hit:
+		Game.hits += 1
+		hit_marker.emit(killed)
+
+
+## One ray. Returns 0 = nothing living hit, 1 = hit a Daemon, 2 = killed a Daemon.
+func _trace_pellet(light_fx: bool) -> int:
 	var origin := camera.global_position
 	var b := camera.global_basis
 	var dir := (-b.z + b.x * randf_range(-spread_now, spread_now) + b.y * randf_range(-spread_now, spread_now)).normalized()
 	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 220.0, 1 | 4 | 8 | 16)
 	var r := player.get_world_3d().direct_space_state.intersect_ray(q)
-	var muzzle := camera.global_transform * Vector3(0.17, -0.14, -0.6)
+	var muzzle := camera.global_transform * (Vector3(0.17, -0.14, -0.6) if current == Kind.PISTOL else Vector3(0.14, -0.13, -1.0))
 	if r.is_empty():
 		_spawn_tracer(muzzle, origin + dir * 120.0)
-		return
+		return 0
 
 	var pos: Vector3 = r.position
 	var normal: Vector3 = r.normal
@@ -297,15 +417,14 @@ func _hitscan() -> void:
 	if daemon != null:
 		var was_alive := daemon.state != Daemon.State.DEAD
 		daemon.take_damage(damage, pos, normal)
-		Game.hits += 1
-		hit_marker.emit(was_alive and daemon.state == Daemon.State.DEAD)
-		_spawn_impact(pos, normal, true)
-		return
+		_spawn_impact(pos, normal, true, light_fx)
+		return 2 if (was_alive and daemon.state == Daemon.State.DEAD) else 1
 	if col is RigidBody3D:
-		(col as RigidBody3D).apply_impulse(dir * 3.5, pos - (col as Node3D).global_position)
+		(col as RigidBody3D).apply_impulse(dir * (1.0 if light_fx else 3.5), pos - (col as Node3D).global_position)
 	elif col.has_method("take_damage"):
 		col.call("take_damage", damage, pos, normal)
-	_spawn_impact(pos, normal, false)
+	_spawn_impact(pos, normal, false, light_fx)
+	return 0
 
 
 func _spawn_tracer(from: Vector3, to: Vector3) -> void:
@@ -356,7 +475,7 @@ func _make_burst(dir: Vector3, count: int, life: float, vmin: float, vmax: float
 	return p
 
 
-func _spawn_impact(pos: Vector3, normal: Vector3, flesh: bool) -> void:
+func _spawn_impact(pos: Vector3, normal: Vector3, flesh: bool, light := false) -> void:
 	var scene := get_tree().current_scene
 	if scene == null:
 		return
@@ -364,13 +483,13 @@ func _spawn_impact(pos: Vector3, normal: Vector3, flesh: bool) -> void:
 	# burst can never be emitted from the scene origin. World-space particles fly out of the
 	# surface along its normal.
 	var up := Vector3.UP if absf(normal.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
-	var p := _make_burst(normal, 18 if flesh else 14, 0.55, 2.5, 7.0, 0.03, _impact_mat)
+	var p := _make_burst(normal, (5 if light else (18 if flesh else 14)), 0.55, 2.5, 7.0, 0.03, _impact_mat)
 	scene.add_child(p)
 	p.global_transform = Transform3D(Basis.looking_at(normal, up), pos + normal * 0.02)
 	p.restart()
 	p.emitting = true
 	get_tree().create_timer(1.5).timeout.connect(p.queue_free)
-	if not flesh:
+	if not flesh and not light:
 		var dust := _make_burst(normal, 8, 0.7, 0.4, 1.6, 0.11, _dust_mat)
 		dust.gravity = Vector3(0.0, 0.6, 0.0)
 		scene.add_child(dust)
@@ -388,7 +507,7 @@ func _spawn_impact(pos: Vector3, normal: Vector3, flesh: bool) -> void:
 	d.global_position = pos
 	d.global_basis = Basis(Quaternion(Vector3.UP, normal)).rotated(normal, randf() * TAU)
 	_decals.append(d)
-	if _decals.size() > 40:
+	if _decals.size() > 64:
 		var old: Node = _decals.pop_front()
 		if is_instance_valid(old):
 			old.queue_free()
@@ -403,13 +522,14 @@ func reload() -> void:
 	reloading = true
 	_reload_token += 1
 	var token := _reload_token
+	if current == Kind.SHOTGUN:
+		_reload_shotgun(token)
+		return
 	var empty := mag <= 0
 	var clip := "reload_empty" if empty else "reload"
 	_play(clip)
 	Game.play_2d(clip, -2.0)
-	var length := reload_time
-	if _anim != null and _anim.has_animation(clip):
-		length = _anim.get_animation(clip).length
+	var length := _anim_len(clip, reload_time)
 	# the fresh magazine seats at ~1.06 s into either clip
 	var seat := minf(1.06, length)
 	await get_tree().create_timer(seat).timeout
@@ -423,14 +543,55 @@ func reload() -> void:
 	if token != _reload_token:
 		return
 	reloading = false
+	_play(_idle_name())
+
+
+## Pump-action: tilt the gun, thumb shells in one at a time, then (if the chamber was empty) pump.
+func _reload_shotgun(token: int) -> void:
+	var was_empty := mag <= 0
+	_play("reload_start")
+	await get_tree().create_timer(_anim_len("reload_start", 0.4)).timeout
+	if token != _reload_token:
+		return
+	var shell_len := _anim_len("reload_shell", 0.55)
+	while mag < mag_size and reserve > 0:
+		_play("reload_shell")
+		Game.play_2d("shell_in", -3.0)
+		await get_tree().create_timer(0.30).timeout
+		if token != _reload_token:
+			return
+		mag += 1
+		reserve -= 1
+		ammo_changed.emit(mag, reserve)
+		await get_tree().create_timer(maxf(shell_len - 0.30, 0.0)).timeout
+		if token != _reload_token:
+			return
+	_play("reload_end")
+	await get_tree().create_timer(_anim_len("reload_end", 0.4)).timeout
+	if token != _reload_token:
+		return
+	if was_empty:
+		_play("pump")
+		Game.play_2d("pump", -3.0)
+		await get_tree().create_timer(_anim_len("pump", 0.5)).timeout
+		if token != _reload_token:
+			return
+	reloading = false
+	_play(_idle_name())
 
 
 func add_ammo(amount: int) -> bool:
-	if reserve >= max_reserve:
-		return false
-	reserve = mini(reserve + amount, max_reserve)
+	_sync_store()
+	var added := false
+	for k: int in DEFS:
+		var cap: int = DEFS[k].max_reserve
+		var give := amount if k == Kind.PISTOL else maxi(2, amount / 6)
+		if int(_res_store[k]) < cap:
+			_res_store[k] = mini(int(_res_store[k]) + give, cap)
+			added = true
+	reserve = _res_store[current]
 	ammo_changed.emit(mag, reserve)
-	return true
+	return added
 
 
 func on_player_died() -> void:
@@ -439,8 +600,12 @@ func on_player_died() -> void:
 
 
 func on_player_respawn() -> void:
-	mag = mag_size
-	reserve = maxi(reserve, 36)
+	_sync_store()
+	for k: int in DEFS:
+		_mag_store[k] = DEFS[k].mag
+		_res_store[k] = maxi(int(_res_store[k]), DEFS[k].start_reserve * 3 / 4)
+	mag = _mag_store[current]
+	reserve = _res_store[current]
 	reloading = false
 	_reload_token += 1
 	_play("draw")

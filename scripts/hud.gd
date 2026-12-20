@@ -173,7 +173,7 @@ func _build_play_ui() -> void:
 	_place(_toast, Control.PRESET_CENTER_TOP, -400, 90, 400, 130)
 	_toast.modulate.a = 0.0
 
-	var help := _label("WASD move   SPACE jump (hold = auto-bhop, B toggles)   CTRL crouch   LMB fire   R reload   F inspect   E use/carry   - / = sensitivity   ESC pause", 14, Color(TEXT, 0.45))
+	var help := _label("WASD move   SPACE jump (hold = auto-bhop, B toggles)   CTRL crouch   LMB fire   R reload   F inspect   1-2 / wheel weapons   E use/carry   - / = sensitivity   ESC pause", 14, Color(TEXT, 0.45))
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(help)
 	_place(help, Control.PRESET_CENTER_BOTTOM, -700, -30, 700, -8)

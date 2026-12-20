@@ -1094,21 +1094,34 @@ def build_crate(out):
     export(out, "crate", False)
 
 
+def pickup_materials():
+    import textures as TX
+    M = {}
+    M["paint"] = pbr_tex("p_can_paint", make_set("p_can_paint", TX.can_paint()), 0.6)
+    M["label"] = pbr_tex("p_can_label", make_set("p_can_label", TX.can_label()), 0.5)
+    M["alu"] = pbr_tex("p_alu", make_set("p_alu", TX.brushed_steel(256, 31, (0.88, 0.88, 0.92))), 0.7)
+    M["gloss"] = pbr_tex("p_candy_gloss", make_set("p_candy_gloss", TX.candy_gloss()), 0.4)
+    M["gloss_w"] = pbr_tex("p_candy_white", make_set("p_candy_white", TX.candy_gloss(256, 25, (0.99, 0.96, 0.98))), 0.4)
+    M["foil"] = pbr_tex("p_foil", make_set("p_foil", TX.foil_wrapper()), 1.0)
+    return M
+
+
 def build_tea_can(out):
     reset()
     P = palette()
+    K = pickup_materials()
     # ~66 mm dia / 170 mm tall (16.2 fl oz) -- the game scales it up for pickups
-    body = Part("CanBody", P["tea_orange"], smooth=True)
+    body = Part("CanBody", K["paint"], smooth=True, tile=0.1)
     body.cyl((0, 0, 0.083), 0.033, 0.150, segs=32)
     body.build()
-    band = Part("CanBand", P["cream"], smooth=True)
+    band = Part("CanBand", K["label"], smooth=True, tile=0.1)
     band.cyl((0, 0, 0.083), 0.0335, 0.060, segs=32)
     band.build()
     stripe = Part("CanStripe", P["pink"], smooth=True)
     stripe.cyl((0, 0, 0.115), 0.0338, 0.008, segs=32)
     stripe.cyl((0, 0, 0.051), 0.0338, 0.008, segs=32)
     stripe.build()
-    top = Part("CanTop", P["silver"], smooth=True)
+    top = Part("CanTop", K["alu"], smooth=True, tile=0.1)
     top.cyl((0, 0, 0.162), 0.031, 0.012, segs=32, r2=0.027)
     top.cyl((0, 0, 0.006), 0.031, 0.012, segs=32)
     top.box((0, 0, 0.1695), (0.016, 0.028, 0.002), bevel=0.0008)
@@ -1119,15 +1132,16 @@ def build_tea_can(out):
 def build_candy(out):
     reset()
     P = palette()
-    core = Part("CandyCore", P["candy_red"], smooth=True)
+    K = pickup_materials()
+    core = Part("CandyCore", K["gloss"], smooth=True, tile=0.1)
     core.sphere((0, 0, 0.06), 0.045, scale=(1.5, 1, 1), segs=24)
     core.build()
-    stripes = Part("CandyStripes", P["candy_white"], smooth=True)
+    stripes = Part("CandyStripes", K["gloss_w"], smooth=True, tile=0.1)
     for i in range(-2, 3):
         stripes.cyl((i * 0.026, 0, 0.06), 0.0455 * math.sqrt(max(0.05, 1 - (i * 0.026 / 0.0675) ** 2)),
                     0.009, rot=deg(0, 90, 0), segs=24)
     stripes.build()
-    wr = Part("CandyWrapper", P["wrapper"], smooth=True)
+    wr = Part("CandyWrapper", K["foil"], smooth=True, tile=0.05)
     for sx in (-1, 1):
         wr.cyl((sx * 0.075, 0, 0.06), 0.012, 0.03, rot=deg(0, 90, 0), segs=12)
         wr.cyl((sx * 0.105, 0, 0.06), 0.002, 0.034, rot=deg(0, sx * 90, 0), segs=12, r2=0.032)
@@ -1135,8 +1149,249 @@ def build_candy(out):
     export(out, "candy", False)
 
 
+def build_shotgun(out):
+    """SYSCALL-12 pump shotgun. +Y = forward, Z = up. Receiver sits near the origin."""
+    reset()
+    P = palette()
+    W = weapon_materials()
+
+    bones = [
+        ("root", (0, -0.06, -0.04), None),
+        ("pump", (0, 0.30, -0.012), "root"),
+        ("lhand", (0, 0.30, -0.045), "pump"),
+        ("trigger", (0, 0.0, -0.02), "root"),
+        ("index", (0.02, -0.03, -0.045), "root"),
+        ("shellhand", (0.0, 0.05, -0.12), "root"),
+        ("charm", (0, -0.10, -0.12), "root"),
+    ]
+    rig = Rig("ShotgunRig", bones)
+    HOFF = (-0.10, -0.02, -0.26)
+    rig.rest["shellhand"] = {"loc": (0.06, -0.10, -0.30), "rot": (0, 0, 0), "scale": (0.001, 0.001, 0.001)}
+
+    tilt = deg(-18, 0, 0)
+    GC = Vector((0, -0.10, -0.075))
+    Rg = Euler(tilt, "XYZ").to_matrix()
+
+    def gp(x, y, z):
+        return tuple(GC + Rg @ Vector((x, y, z)))
+
+    def limb(part, p1, p2, r, segs=14):
+        part.rod(p1, p2, r, segs=segs)
+        part.sphere(p1, r, segs=14)
+        part.sphere(p2, r, segs=14)
+
+    # receiver + ports
+    rc = Part("Receiver", W["steel"], tile=0.12)
+    rc.box((0, 0.0, 0.0), (0.036, 0.20, 0.050), bevel=0.005, segs=3)
+    rig.skin(rc.build(), "root")
+    rd = Part("ReceiverDetail", W["detail"], tile=0.05)
+    rd.box((0.0185, 0.01, 0.006), (0.002, 0.060, 0.016))                       # ejection port
+    rd.box((0, 0.02, -0.0265), (0.020, 0.050, 0.002))                          # loading port
+    for i in range(5):
+        rd.box((0.0185, -0.045 + i * 0.0045, -0.008), (0.0016, 0.0022, 0.020))  # grip serrations
+    rig.skin(rd.build(), "root")
+    ra = Part("ReceiverAccent", P["pink"])
+    ra.box((0, 0.0, 0.0255), (0.012, 0.18, 0.0015))
+    ra.box((0.0182, -0.03, -0.012), (0.0012, 0.08, 0.004))
+    rig.skin(ra.build(), "root")
+
+    # barrel, magazine tube, rib, sights
+    br = Part("Barrel", W["dark"], tile=0.06, smooth=True)
+    br.cyl((0, 0.35, 0.016), 0.0115, 0.52, rot=deg(-90, 0, 0), segs=28)
+    rig.skin(br.build(), "root")
+    mt = Part("MagTube", W["dark"], tile=0.06, smooth=True)
+    mt.cyl((0, 0.30, -0.012), 0.0095, 0.42, rot=deg(-90, 0, 0), segs=24)
+    rig.skin(mt.build(), "root")
+    cl = Part("Clamps", W["lav"], tile=0.05, smooth=True)
+    cl.cyl((0, 0.50, 0.002), 0.0165, 0.012, rot=deg(-90, 0, 0), segs=24)
+    cl.cyl((0, 0.59, 0.016), 0.0135, 0.014, rot=deg(-90, 0, 0), segs=24)       # muzzle ring
+    cl.cyl((0, 0.115, -0.012), 0.0125, 0.010, rot=deg(-90, 0, 0), segs=24)
+    rig.skin(cl.build(), "root")
+    rib = Part("Rib", W["steel"], tile=0.08)
+    rib.box((0, 0.35, 0.0295), (0.006, 0.50, 0.003), bevel=0.0006)
+    rig.skin(rib.build(), "root")
+    sg = Part("BeadGlow", P["glow_pink"])
+    sg.box((0, 0.585, 0.0335), (0.0035, 0.004, 0.004))
+    rig.skin(sg.build(), "root")
+    gr = Part("GhostRing", W["dark"], tile=0.04, smooth=True)
+    gr.cyl((0, 0.07, 0.036), 0.0105, 0.004, rot=deg(-90, 0, 0), segs=24)
+    gr.box((0.0105, 0.07, 0.030), (0.003, 0.004, 0.012))
+    gr.box((-0.0105, 0.07, 0.030), (0.003, 0.004, 0.012))
+    rig.skin(gr.build(), "root")
+
+    # trigger guard + pistol grip + stock
+    fr = Part("Guard", W["polymer"], tile=0.08)
+    P0, C, P2 = (0.045, -0.026), (0.052, -0.062), (-0.020, -0.052)
+    pts = []
+    for i in range(9):
+        t = i / 8.0
+        pts.append(((1 - t) ** 2 * P0[0] + 2 * (1 - t) * t * C[0] + t * t * P2[0],
+                    (1 - t) ** 2 * P0[1] + 2 * (1 - t) * t * C[1] + t * t * P2[1]))
+    for a, b in zip(pts, pts[1:]):
+        ln = math.hypot(b[0] - a[0], b[1] - a[1])
+        ang = math.atan2(b[1] - a[1], b[0] - a[0])
+        fr.box((0, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2), (0.014, ln + 0.0012, 0.0045), rot=(ang, 0, 0), bevel=0.0008)
+    rig.skin(fr.build(), "root")
+    gb = Part("GripBody", W["polymer"], tile=0.08)
+    gb.box(gp(0, 0, 0), (0.034, 0.042, 0.105), rot=tilt, bevel=0.007, segs=3)
+    gb.box((0, -0.19, -0.002), (0.040, 0.20, 0.064), rot=deg(4, 0, 0), bevel=0.008, segs=3)   # stock
+    rig.skin(gb.build(), "root")
+    gpn = Part("GripPanels", W["rubber"], tile=0.06)
+    for sx in (-1, 1):
+        gpn.box(gp(sx * 0.0175, 0, -0.002), (0.0025, 0.036, 0.09), rot=tilt, bevel=0.001)
+    gpn.box((0, -0.295, -0.002), (0.044, 0.012, 0.070), rot=deg(4, 0, 0), bevel=0.003)          # recoil pad
+    rig.skin(gpn.build(), "root")
+
+    tr = Part("Trigger", W["steel"], tile=0.04)
+    tr.box((0, 0.012, -0.040), (0.004, 0.007, 0.022), rot=deg(12, 0, 0), bevel=0.0008)
+    rig.skin(tr.build(), "trigger")
+
+    # pump forend (slides)
+    pf = Part("Forend", W["polymer"], tile=0.08)
+    pf.box((0, 0.30, -0.012), (0.046, 0.17, 0.042), bevel=0.012, segs=3)
+    rig.skin(pf.build(), "pump")
+    pd = Part("ForendGrooves", W["rubber"], tile=0.06)
+    for i in range(7):
+        pd.box((0, 0.235 + i * 0.022, -0.012), (0.0472, 0.008, 0.044), bevel=0.002)
+    rig.skin(pd.build(), "pump")
+    pa = Part("ForendAccent", W["lav"], tile=0.05)
+    pa.box((0, 0.388, -0.012), (0.048, 0.006, 0.046), bevel=0.002)
+    pa.box((0, 0.212, -0.012), (0.048, 0.006, 0.046), bevel=0.002)
+    rig.skin(pa.build(), "pump")
+
+    # shooting hand + sleeve
+    hand = Part("Hand", W["skin"], smooth=True, tile=0.1)
+    hand.box(gp(0.0, -0.030, -0.015), (0.040, 0.030, 0.075), rot=tilt, bevel=0.010, segs=3)
+    for z in (-0.020, -0.038, -0.056):
+        limb(hand, gp(-0.018, 0.027, z), gp(0.017, 0.027, z), 0.0085)
+    limb(hand, gp(-0.030, -0.030, 0.015), gp(-0.018, 0.018, 0.026), 0.009)            # thumb over the tang
+    rig.skin(hand.build(), "root")
+    idx = Part("IndexFinger", W["skin"], smooth=True, tile=0.1)
+    limb(idx, (0.02, -0.030, -0.045), (0.016, -0.014, -0.046), 0.0078)
+    limb(idx, (0.016, -0.014, -0.046), (0.006, 0.006, -0.044), 0.0072)
+    rig.skin(idx.build(), "index")
+    sl = Part("Sleeve", W["knit_pink"], smooth=True, tile=0.12)
+    sl.cyl((0, -0.20, -0.095), 0.034, 0.17, rot=deg(-90 - 14, 0, 0), segs=28)
+    sl.cyl((0, -0.30, -0.12), 0.048, 0.12, rot=deg(-90 - 14, 0, 0), segs=28, r2=0.034)
+    rig.skin(sl.build(), "root")
+    cf = Part("SleeveCuff", W["knit_cream"], smooth=True, tile=0.12)
+    for i in range(4):
+        cf.cyl((0, -0.135 - i * 0.0072, -0.082 - i * 0.0018), 0.0385, 0.0066, rot=deg(-90 - 14, 0, 0), segs=28)
+    rig.skin(cf.build(), "root")
+
+    # support hand on the forend (rides with the pump)
+    lh = Part("LHand", W["skin"], smooth=True, tile=0.1)
+    lh.box((0, 0.30, -0.048), (0.050, 0.075, 0.030), bevel=0.010, segs=3)              # palm cupping the forend
+    for y in (0.275, 0.298, 0.321):
+        limb(lh, (-0.024, y, -0.030), (-0.026, y, -0.004), 0.0085)                       # fingers up the left side
+    limb(lh, (0.024, 0.27, -0.040), (0.024, 0.285, -0.004), 0.0095)                      # thumb on the right
+    rig.skin(lh.build(), "lhand")
+    ls = Part("LSleeve", W["knit_pink"], smooth=True, tile=0.12)
+    ls.rod(Vector((0.0, 0.26, -0.052)), Vector((-0.05, 0.02, -0.17)), 0.036, segs=28)
+    rig.skin(ls.build(), "lhand")
+
+    # shell + loading hand (parked scaled to nothing)
+    shp = Part("ShellHull", P["glow_red"], smooth=True)
+    shp.cyl((0, 0.0, 0.0), 0.0100, 0.040, rot=deg(-90, 0, 0), segs=20)
+    rig.skin(shp.build(), "shellhand")
+    shb = Part("ShellBrass", W["steel"], tile=0.04, smooth=True)
+    shb.cyl((0, -0.0245, 0.0), 0.0104, 0.011, rot=deg(-90, 0, 0), segs=20)
+    rig.skin(shb.build(), "shellhand")
+    sh_h = Part("ShellHand", W["skin"], smooth=True, tile=0.1)
+    sh_h.box((0.0, -0.02, -0.030), (0.040, 0.050, 0.030), bevel=0.010, segs=3)
+    limb(sh_h, (-0.018, 0.005, -0.012), (0.018, 0.005, -0.012), 0.0085)
+    limb(sh_h, (-0.018, -0.012, -0.014), (0.018, -0.012, -0.014), 0.0085)
+    rig.skin(sh_h.build(), "shellhand")
+    shs = Part("ShellSleeve", W["knit_pink"], smooth=True, tile=0.12)
+    shs.rod(Vector((0.0, -0.04, -0.045)), Vector((0.05, -0.16, -0.22)), 0.034, segs=28)
+    rig.skin(shs.build(), "shellhand")
+
+    ch = Part("CharmChain", P["silver"])
+    ch.rod((0, -0.10, -0.12), (0, -0.104, -0.146), 0.0012, segs=6)
+    rig.skin(ch.build(), "charm")
+    ht = Part("CharmHeart", P["glow_pink"], smooth=True)
+    ht.heart((0, -0.105, -0.156), 0.015, thickness=0.004)
+    rig.skin(ht.build(), "charm")
+
+    rig.attach(empty("Muzzle", (0, 0.60, 0.016)))
+
+    # ============================ animations ======================================
+    Z3 = (0, 0, 0)
+    PB = (0, -0.095, 0)          # pump fully back
+    HB = lambda: (0, -0.095, 0)
+
+    rig.action("idle", {
+        "root": {"loc": [(0, Z3), (1.6, (0.0006, 0, 0.002)), (3.2, Z3)],
+                 "rot": [(0, Z3), (1.6, (0.6, 0.2, 0.3)), (3.2, Z3)]},
+        "charm": {"rot": [(0, Z3), (0.8, (7, 0, 4)), (1.6, Z3), (2.4, (-7, 0, -4)), (3.2, Z3)]},
+    }, 3.2)
+
+    rig.action("draw", {
+        "root": {"loc": [(0, (0.06, -0.08, -0.34)), (0.42, (-0.003, 0.01, 0.008)), (0.56, (0.001, -0.002, -0.001)), (0.7, Z3)],
+                 "rot": [(0, (-66, 12, 28)), (0.42, (5, -2, -2.5)), (0.56, (-1, 0.5, 0.5)), (0.7, Z3)]},
+        "pump": {"loc": [(0, Z3), (0.4, Z3), (0.5, PB), (0.64, Z3), (0.7, Z3)]},
+        "charm": {"rot": [(0, (45, 0, 16)), (0.42, (-20, 0, -8)), (0.7, Z3)]},
+    }, 0.7)
+
+    rig.action("fire", {
+        "root": {"loc": [(0, Z3), (0.035, (0, -0.075, 0.004)), (0.22, (0, -0.012, 0.001)), (0.45, Z3)],
+                 "rot": [(0, Z3), (0.035, (11, 0, 0.8)), (0.22, (3, 0, 0.2)), (0.45, Z3)]},
+        "trigger": {"rot": [(0, Z3), (0.02, (-20, 0, 0)), (0.2, Z3), (0.45, Z3)]},
+        "index": {"rot": [(0, Z3), (0.02, (-14, 0, 0)), (0.2, Z3), (0.45, Z3)]},
+        "charm": {"rot": [(0, Z3), (0.05, (-34, 0, 0)), (0.3, (10, 0, 2)), (0.45, Z3)]},
+    }, 0.45)
+
+    rig.action("pump", {
+        "pump": {"loc": [(0, Z3), (0.06, Z3), (0.22, PB), (0.30, PB), (0.46, Z3), (0.52, Z3)]},
+        "root": {"rot": [(0, Z3), (0.2, (-1.5, 0, 0.3)), (0.3, (-1.5, 0, 0.3)), (0.46, (0.4, 0, 0)), (0.52, Z3)]},
+        "charm": {"rot": [(0, Z3), (0.22, (14, 0, 0)), (0.46, (-8, 0, 0)), (0.52, Z3)]},
+    }, 0.52)
+
+    rig.action("dry", {
+        "trigger": {"rot": [(0, Z3), (0.03, (-20, 0, 0)), (0.15, Z3), (0.2, Z3)]},
+        "index": {"rot": [(0, Z3), (0.03, (-14, 0, 0)), (0.15, Z3), (0.2, Z3)]},
+        "root": {"rot": [(0, Z3), (0.03, (0.8, 0, 0)), (0.12, Z3), (0.2, Z3)]},
+    }, 0.2)
+
+    TILT = (-6, 0, -34)      # gun rolled toward the player so the loading port faces the shell hand
+    TLOC = (-0.012, 0.0, 0.01)
+    HAND_OUT = (0.0, -0.10, -0.26)
+    rig.action("reload_start", {
+        "root": {"loc": [(0, Z3), (0.35, TLOC), (0.4, TLOC)],
+                 "rot": [(0, Z3), (0.35, TILT), (0.4, TILT)]},
+        "lhand": {"loc": [(0, Z3), (0.18, Z3), (0.35, HAND_OUT), (0.4, HAND_OUT)]},
+    }, 0.4)
+
+    rig.action("reload_shell", {
+        "root": {"loc": [(0, TLOC), (0.55, TLOC)], "rot": [(0, TILT), (0.55, TILT)]},
+        "lhand": {"loc": [(0, HAND_OUT), (0.55, HAND_OUT)]},
+        "shellhand": {"loc": [(0, (0.06, -0.10, -0.30)), (0.17, (0.004, 0.04, -0.075)), (0.28, (0.0, 0.05, -0.052)),
+                              (0.36, (0.004, 0.05, -0.062)), (0.55, (0.06, -0.10, -0.30))],
+                      "rot": [(0, Z3), (0.28, (6, 0, 0)), (0.55, Z3)],
+                      "scale": [(0, (1, 1, 1)), (0.55, (1, 1, 1))]},
+        "charm": {"rot": [(0, Z3), (0.28, (-10, 0, 0)), (0.55, Z3)]},
+    }, 0.55)
+
+    rig.action("reload_end", {
+        "root": {"loc": [(0, TLOC), (0.35, Z3), (0.4, Z3)], "rot": [(0, TILT), (0.35, Z3), (0.4, Z3)]},
+        "lhand": {"loc": [(0, HAND_OUT), (0.15, HAND_OUT), (0.35, Z3), (0.4, Z3)]},
+    }, 0.4)
+
+    rig.action("inspect", {
+        "root": {"loc": [(0, Z3), (0.5, (-0.03, 0.02, 0.0)), (2.4, (-0.03, 0.02, 0.0)), (3.0, Z3)],
+                 "rot": [(0, Z3), (0.5, (-8, 0, 40)), (1.2, (-8, 12, 78)), (1.9, (4, -10, 60)), (2.4, (0, 0, 38)), (3.0, Z3)]},
+        "lhand": {"loc": [(0, Z3), (0.4, HAND_OUT), (2.3, HAND_OUT), (3.0, Z3)]},
+        "pump": {"loc": [(0, Z3), (2.3, Z3), (2.4, Z3)]},
+        "charm": {"rot": [(0, Z3), (1.0, (30, 0, 25)), (2.0, (-25, 0, -20)), (3.0, Z3)]},
+    }, 3.0)
+
+    rig.bake_actions()
+    export(out, "shotgun", True)
+
+
 BUILDERS = {
     "weapon": build_weapon,
+    "shotgun": build_shotgun,
     "drone": build_drone,
     "door": build_door,
     "plate": build_plate,

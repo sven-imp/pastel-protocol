@@ -240,3 +240,54 @@ def drone_membrane(n=256, seed=14, base=(0.97, 0.76, 0.91)):
     albedo = albedo * np.array([1.0, 0.92, 0.97], np.float32)[None, None, :] * (1 - 0.18 * vein[..., None]) + 0.0
     return dict(albedo=np.clip(albedo, 0, 1).astype(np.float32),
                 orm=_pack(albedo, 0.55 + 0.2 * fine, 0.0), normal=normal_from_height(height, 1.4))
+
+
+# --------------------------------------------------------------------------
+# pickups (Thai tea can, wrapped candy)
+# --------------------------------------------------------------------------
+def can_paint(n=256, seed=21, base=(0.98, 0.62, 0.34)):
+    """Orange lacquered aluminium: faint spun-metal grain, tiny orange-peel."""
+    s = streaks(n, seed, 40, 160, 50)
+    peel = periodic_noise(n, 5, seed + 1, base=8)
+    sc = scratches(n, seed + 2, count=14)
+    height = 0.25 * s + 0.2 * peel - 0.3 * sc
+    albedo = np.clip(_tint(base, 0.5 * peel + 0.5 * s, 0.08) + sc[..., None] * 0.1, 0, 1)
+    return dict(albedo=albedo.astype(np.float32), orm=_pack(albedo, 0.26 + 0.1 * s + 0.3 * sc, 0.55),
+                normal=normal_from_height(height, 0.5))
+
+
+def can_label(n=256, seed=22, base=(0.99, 0.91, 0.69), cells=12):
+    """Cream printed label: halftone dot grid + paper grain, matte."""
+    g = np.arange(n, dtype=np.float32) / n
+    u, v = np.meshgrid(g, g)
+    cu = ((u * cells) % 1.0) - 0.5
+    cv = (((v + (np.floor(u * cells) % 2) * 0.5 / cells) * cells) % 1.0) - 0.5
+    dot = np.clip(1.0 - np.sqrt(cu ** 2 + cv ** 2) / 0.22, 0.0, 1.0)
+    dot = (dot > 0.2).astype(np.float32)
+    grain = periodic_noise(n, 5, seed, base=10)
+    albedo = _tint(base, grain, 0.06)
+    pink = np.array([0.96, 0.76, 0.90], np.float32)[None, None, :]
+    albedo = albedo * (1 - dot[..., None] * 0.55) + pink * dot[..., None] * 0.55
+    return dict(albedo=np.clip(albedo, 0, 1).astype(np.float32),
+                orm=_pack(albedo, 0.5 + 0.15 * grain, 0.0),
+                normal=normal_from_height(0.5 * grain + 0.15 * dot, 0.35))
+
+
+def candy_gloss(n=256, seed=23, base=(0.95, 0.55, 0.66)):
+    """Hard-candy shell: very glossy, faint internal swirl."""
+    sw = periodic_noise(n, 3, seed, base=2, persistence=0.6)
+    fine = periodic_noise(n, 5, seed + 1, base=9)
+    albedo = _tint(base, sw, 0.14)
+    return dict(albedo=albedo.astype(np.float32), orm=_pack(albedo, 0.10 + 0.07 * fine, 0.0),
+                normal=normal_from_height(0.15 * fine, 0.3))
+
+
+def foil_wrapper(n=512, seed=24, base=(0.82, 0.66, 0.97)):
+    """Crinkled metallic cellophane: sharp random facets."""
+    c1 = periodic_noise(n, 6, seed, base=6, persistence=0.75)
+    c2 = periodic_noise(n, 5, seed + 1, base=14, persistence=0.6)
+    facet = np.abs(c1 - 0.5) * 2.0 + 0.4 * np.abs(c2 - 0.5)
+    height = 1.0 - facet
+    albedo = _tint(base, c2, 0.28) * (0.8 + 0.2 * c1[..., None])
+    return dict(albedo=np.clip(albedo, 0, 1).astype(np.float32),
+                orm=_pack(albedo, 0.18 + 0.25 * c2, 0.65), normal=normal_from_height(height, 2.2))

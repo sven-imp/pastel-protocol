@@ -137,6 +137,33 @@ def gen_reload_empty():
     write("reload_empty", place(2.0, ev))
 
 
+def gen_shotgun():
+    sec = 0.7
+    c = n(sec)
+    crack = mul(highpass(noise(sec), 500), env_exp(c, 20))
+    body = mul(lowpass(noise(sec), 1500), env_exp(c, 8))
+    boom = mul(sweep(150, 38, sec, 4), env_exp(c, 7))
+    tail = mul(lowpass(noise(sec), 500), env_exp(c, 4))
+    pew = mul(sweep(1800, 220, 0.2, 2.5), env_exp(n(0.2), 18))
+    write("shotgun", mix(scale(crack, 0.9), scale(body, 0.9), scale(boom, 1.3), scale(tail, 0.35), scale(pew, 0.3)))
+
+
+def gen_pump():
+    ev = [
+        (0.05, mix(scale(thud(140, 0.1, 40), 0.6), scale(tick(900, 0.05, 80), 0.7), scale(highpass(noise(0.05), 800), 0.3))),   # slide back
+        (0.28, mix(scale(thud(190, 0.1, 45), 0.8), scale(tick(2000, 0.03, 160), 0.9), scale(highpass(noise(0.04), 1200), 0.3))),  # slide forward, chambers
+    ]
+    write("pump", place(0.5, ev))
+
+
+def gen_shell_in():
+    ev = [
+        (0.08, scale(tick(1500, 0.03, 110), 0.5)),
+        (0.30, mix(scale(thud(170, 0.08, 50), 0.5), scale(tick(2400, 0.025, 200), 0.7))),
+    ]
+    write("shell_in", place(0.55, ev))
+
+
 def gen_empty():
     write("empty", scale(tick(1500, 0.05, 90), 0.8))
 
@@ -297,7 +324,7 @@ def gen_music():
 
 
 def main():
-    gen_shoot(); gen_reload(); gen_reload_empty(); gen_empty(); gen_hit(); gen_enemy_shoot(); gen_enemy_die()
+    gen_shoot(); gen_reload(); gen_reload_empty(); gen_shotgun(); gen_pump(); gen_shell_in(); gen_empty(); gen_hit(); gen_enemy_shoot(); gen_enemy_die()
     gen_enemy_alert(); gen_hurt(); gen_pickup(); gen_step("step1", 900); gen_step("step2", 700)
     gen_jump(); gen_land(); gen_plate("plate_down", 220, 140); gen_plate("plate_up", 140, 260)
     gen_door(); gen_button(); gen_checkpoint(); gen_win(); gen_death(); gen_charge(); gen_music()
