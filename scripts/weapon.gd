@@ -63,6 +63,7 @@ var _mag_store: Dictionary = {}
 var _res_store: Dictionary = {}
 var _vm_pos := Vector3(0.2, -0.21, -0.42)
 var _vm_env: Environment
+var _was_carrying := false
 var _vm_key: DirectionalLight3D
 var _world_lights: Array[OmniLight3D] = []
 var _light_scan := 0.0
@@ -410,7 +411,16 @@ func _update_viewmodel(delta: float) -> void:
 	if _vm_root == null:
 		return
 	_update_lighting(delta)
-	_vm_root.visible = not player.dead and player.held == null
+	var carrying := player.held != null
+	_vm_root.visible = not player.dead and not carrying
+	if _was_carrying and not carrying and not player.dead:
+		# put the weapon back up after dropping / throwing a crate
+		_reload_token += 1
+		reloading = false
+		_vm_root.position = _vm_pos + Vector3(0.0, -0.12, 0.0)
+		_cooldown = maxf(_cooldown, 0.45)
+		_play("draw")
+	_was_carrying = carrying
 
 	_look = _look.lerp(Vector2.ZERO, 1.0 - exp(-12.0 * delta))
 	var sway := Vector3(-_look.x, _look.y, 0.0) * 0.0006
