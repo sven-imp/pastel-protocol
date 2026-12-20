@@ -1389,9 +1389,138 @@ def build_shotgun(out):
     export(out, "shotgun", True)
 
 
+def build_portal_gun(out):
+    """ASHPD-7 handheld portal device: lavender-and-white body, three prongs around a glowing orb."""
+    reset()
+    P = palette()
+    W = weapon_materials()
+    bones = [
+        ("root", (0, -0.02, -0.03), None),
+        ("orb", (0, 0.20, 0.0), "root"),
+        ("prongs", (0, 0.16, 0.0), "root"),
+        ("index", (0.02, -0.03, -0.045), "root"),
+        ("charm", (0, -0.075, -0.09), "root"),
+    ]
+    rig = Rig("PortalGunRig", bones)
+
+    tilt = deg(-14, 0, 0)
+    GC = Vector((0, -0.045, -0.062))
+    Rg = Euler(tilt, "XYZ").to_matrix()
+
+    def gp(x, y, z):
+        return tuple(GC + Rg @ Vector((x, y, z)))
+
+    def limb(part, p1, p2, r, segs=14):
+        part.rod(p1, p2, r, segs=segs)
+        part.sphere(p1, r, segs=14)
+        part.sphere(p2, r, segs=14)
+
+    body = Part("Body", W["lav"], tile=0.1, smooth=True)
+    body.sphere((0, 0.04, 0.0), 0.052, scale=(0.9, 1.9, 0.9), segs=32)
+    rig.skin(body.build(), "root")
+    shell = Part("Shell", W["steel"], tile=0.1, smooth=True)
+    shell.cyl((0, 0.145, 0.0), 0.040, 0.06, rot=deg(-90, 0, 0), segs=32, r2=0.030)
+    shell.cyl((0, -0.03, 0.036), 0.012, 0.09, rot=deg(-90, 0, 0), segs=20)         # top spine
+    rig.skin(shell.build(), "root")
+    trim = Part("Trim", P["pink"])
+    for yy in (0.0, 0.03, 0.06):
+        trim.cyl((0, yy, 0.0), 0.0545, 0.004, rot=deg(-90, 0, 0), segs=32)
+    rig.skin(trim.build(), "root")
+    dark = Part("Dark", W["dark"], tile=0.06, smooth=True)
+    dark.cyl((0, 0.178, 0.0), 0.0285, 0.016, rot=deg(-90, 0, 0), segs=32)
+    dark.box((0.0535, 0.045, 0.004), (0.002, 0.05, 0.018))
+    dark.box((-0.0535, 0.045, 0.004), (0.002, 0.05, 0.018))
+    rig.skin(dark.build(), "root")
+
+    pr = Part("Prongs", W["steel"], tile=0.06)
+    for k in range(3):
+        a = math.radians(90 + k * 120)
+        x, z = math.cos(a) * 0.034, math.sin(a) * 0.034
+        pr.rod((x, 0.185, z), (x * 0.55, 0.275, z * 0.55), 0.0065, segs=10)
+        pr.sphere((x * 0.55, 0.275, z * 0.55), 0.0075, segs=10)
+    rig.skin(pr.build(), "prongs")
+    orb = Part("Orb", P["glow_mauve"], smooth=True)
+    orb.sphere((0, 0.225, 0.0), 0.021, segs=24)
+    rig.skin(orb.build(), "orb")
+    ol = Part("OrbHalo", P["glow_teal"], smooth=True)
+    ol.cyl((0, 0.19, 0.0), 0.0165, 0.006, rot=deg(-90, 0, 0), segs=24)
+    rig.skin(ol.build(), "orb")
+
+    grip = Part("Grip", W["polymer"], tile=0.08)
+    grip.box(gp(0, 0, 0), (0.032, 0.040, 0.092), rot=tilt, bevel=0.007, segs=3)
+    rig.skin(grip.build(), "root")
+    gpn = Part("GripPanels", W["rubber"], tile=0.06)
+    for sx in (-1, 1):
+        gpn.box(gp(sx * 0.0165, 0, 0), (0.0025, 0.034, 0.08), rot=tilt, bevel=0.001)
+    rig.skin(gpn.build(), "root")
+    guard = Part("Guard", W["lav"], tile=0.06)
+    guard.box((0, 0.03, -0.038), (0.012, 0.075, 0.004), bevel=0.001)
+    guard.box((0, 0.065, -0.026), (0.012, 0.004, 0.026), bevel=0.001)
+    rig.skin(guard.build(), "root")
+
+    hand = Part("Hand", W["skin"], smooth=True, tile=0.1)
+    hand.box(gp(0.0, -0.028, 0.0), (0.040, 0.030, 0.072), rot=tilt, bevel=0.010, segs=3)
+    for z in (-0.020, -0.038, -0.056):
+        limb(hand, gp(-0.017, 0.025, z + 0.02), gp(0.016, 0.025, z + 0.02), 0.0082)
+    limb(hand, gp(-0.030, -0.030, 0.012), gp(-0.018, 0.015, 0.024), 0.0088)
+    rig.skin(hand.build(), "root")
+    idx = Part("IndexFinger", W["skin"], smooth=True, tile=0.1)
+    limb(idx, (0.02, -0.030, -0.045), (0.016, -0.012, -0.040), 0.0075)
+    limb(idx, (0.016, -0.012, -0.040), (0.008, 0.012, -0.036), 0.007)
+    rig.skin(idx.build(), "index")
+    sl = Part("Sleeve", W["knit_pink"], smooth=True, tile=0.12)
+    sl.cyl((0, -0.155, -0.075), 0.033, 0.16, rot=deg(-90 - 12, 0, 0), segs=28)
+    sl.cyl((0, -0.245, -0.098), 0.047, 0.11, rot=deg(-90 - 12, 0, 0), segs=28, r2=0.033)
+    rig.skin(sl.build(), "root")
+    cf = Part("SleeveCuff", W["knit_cream"], smooth=True, tile=0.12)
+    for i in range(4):
+        cf.cyl((0, -0.095 - i * 0.007, -0.062 - i * 0.0015), 0.0375, 0.0065, rot=deg(-90 - 12, 0, 0), segs=28)
+    rig.skin(cf.build(), "root")
+    ch = Part("CharmChain", P["silver"])
+    ch.rod((0, -0.075, -0.09), (0, -0.079, -0.116), 0.0012, segs=6)
+    rig.skin(ch.build(), "charm")
+    ht = Part("CharmHeart", P["glow_pink"], smooth=True)
+    ht.heart((0, -0.08, -0.126), 0.014, thickness=0.004)
+    rig.skin(ht.build(), "charm")
+    rig.attach(empty("Muzzle", (0, 0.225, 0.0)))
+
+    Z3 = (0, 0, 0)
+    rig.action("idle", {
+        "root": {"loc": [(0, Z3), (1.5, (0.0005, 0, 0.0018)), (3.0, Z3)],
+                 "rot": [(0, Z3), (1.5, (0.6, 0.2, 0.3)), (3.0, Z3)]},
+        "orb": {"scale": [(0, (1, 1, 1)), (0.75, (1.18, 1.18, 1.18)), (1.5, (1, 1, 1)), (2.25, (1.18, 1.18, 1.18)), (3.0, (1, 1, 1))]},
+        "prongs": {"rot": [(0, Z3), (1.5, (0, 3, 0)), (3.0, Z3)]},
+        "charm": {"rot": [(0, Z3), (0.75, (6, 0, 4)), (1.5, Z3), (2.25, (-6, 0, -4)), (3.0, Z3)]},
+    }, 3.0)
+    rig.action("draw", {
+        "root": {"loc": [(0, (0.05, -0.06, -0.30)), (0.34, (-0.002, 0.008, 0.006)), (0.46, (0.001, -0.002, -0.001)), (0.6, Z3)],
+                 "rot": [(0, (-62, 14, 26)), (0.34, (5, -2, -2.5)), (0.46, (-1, 0.5, 0.5)), (0.6, Z3)]},
+        "orb": {"scale": [(0, (0.1, 0.1, 0.1)), (0.45, (1.4, 1.4, 1.4)), (0.6, (1, 1, 1))]},
+        "charm": {"rot": [(0, (45, 0, 16)), (0.34, (-20, 0, -8)), (0.6, Z3)]},
+    }, 0.6)
+    rig.action("fire", {
+        "root": {"loc": [(0, Z3), (0.04, (0, -0.03, 0.003)), (0.3, (0, -0.006, 0.0)), (0.5, Z3)],
+                 "rot": [(0, Z3), (0.04, (7, 0, 0.6)), (0.3, (1.5, 0, 0)), (0.5, Z3)]},
+        "orb": {"scale": [(0, (1, 1, 1)), (0.04, (2.1, 2.1, 2.1)), (0.18, (0.8, 0.8, 0.8)), (0.5, (1, 1, 1))]},
+        "prongs": {"rot": [(0, Z3), (0.04, (0, 22, 0)), (0.3, (0, -6, 0)), (0.5, Z3)]},
+        "index": {"rot": [(0, Z3), (0.02, (-12, 0, 0)), (0.2, Z3), (0.5, Z3)]},
+        "charm": {"rot": [(0, Z3), (0.05, (-28, 0, 0)), (0.3, (8, 0, 2)), (0.5, Z3)]},
+    }, 0.5)
+    rig.action("inspect", {
+        "root": {"loc": [(0, Z3), (0.5, (-0.03, 0.02, 0.0)), (2.0, (-0.03, 0.02, 0.0)), (2.6, Z3)],
+                 "rot": [(0, Z3), (0.5, (-6, 0, 35)), (1.1, (-6, 14, 85)), (1.7, (4, -12, 55)), (2.0, (0, 0, 30)), (2.6, Z3)]},
+        "prongs": {"rot": [(0, Z3), (1.0, (0, 360, 0)), (2.6, (0, 360, 0))]},
+        "orb": {"scale": [(0, (1, 1, 1)), (1.1, (1.5, 1.5, 1.5)), (2.6, (1, 1, 1))]},
+        "charm": {"rot": [(0, Z3), (1.0, (30, 0, 25)), (1.8, (-25, 0, -20)), (2.6, Z3)]},
+    }, 2.6)
+    rig.bake_actions()
+    export(out, "portal_gun", True)
+
+
 BUILDERS = {
     "weapon": build_weapon,
     "shotgun": build_shotgun,
+    "portal_gun": build_portal_gun,
     "drone": build_drone,
     "door": build_door,
     "plate": build_plate,

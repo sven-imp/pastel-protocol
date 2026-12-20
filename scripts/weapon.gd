@@ -8,7 +8,7 @@ extends Node
 signal ammo_changed(mag: int, reserve: int)
 signal hit_marker(killed: bool)
 
-enum Kind { PISTOL, SHOTGUN }
+enum Kind { PISTOL, SHOTGUN, PORTAL }
 
 ## Per-weapon tuning. `mag` / `reserve` below always mirror the CURRENT weapon; the others are
 ## parked in _mag_store / _res_store while it is holstered.
@@ -24,6 +24,12 @@ const DEFS := {
 		"mag": 6, "max_reserve": 48, "start_reserve": 18, "pellets": 8, "spread": 0.032,
 		"recoil": 0.05, "sfx": "shotgun", "pos": Vector3(0.17, -0.19, -0.40),
 		"flash_pos": Vector3(0.0, 0.016, -0.63), "flash_size": 0.42, "flash_light": 9.0,
+	},
+	Kind.PORTAL: {
+		"name": "ASHPD-7  portal device", "model": "res://assets/models/portal_gun.glb", "damage": 0, "interval": 0.35,
+		"mag": 0, "max_reserve": 0, "start_reserve": 0, "pellets": 0, "spread": 0.0,
+		"recoil": 0.012, "sfx": "", "pos": Vector3(0.2, -0.22, -0.46),
+		"flash_pos": Vector3(0.0, 0.0, -0.225), "flash_size": 0.2, "flash_light": 0.0,
 	},
 }
 
@@ -80,7 +86,7 @@ func setup(p: Player, cam: Camera3D) -> void:
 	reserve = _res_store[current]
 	_build_materials()
 	_build_viewmodel_world()
-	ammo_changed.emit(mag, reserve)
+	_emit_ammo()
 
 
 # --------------------------------------------------------------------------
@@ -214,6 +220,10 @@ func _apply_cfg() -> void:
 		(_flash_quad.mesh as QuadMesh).size = Vector2.ONE * float(c.flash_size)
 
 
+func _emit_ammo() -> void:
+	ammo_changed.emit(-1 if current == Kind.PORTAL else mag, reserve)
+
+
 func _sync_store() -> void:
 	_mag_store[current] = mag
 	_res_store[current] = reserve
@@ -236,14 +246,16 @@ func switch_to(kind: int) -> void:
 	_cooldown = 0.45
 	_play("draw")
 	Game.toast.emit(String(DEFS[current].name))
-	ammo_changed.emit(mag, reserve)
+	_emit_ammo()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
 	if mb != null and mb.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			switch_to(Kind.SHOTGUN if current == Kind.PISTOL else Kind.PISTOL)
+			var order: Array = [Kind.PISTOL, Kind.SHOTGUN, Kind.PORTAL]
+			var step := -1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1
+			switch_to(order[posmod(order.find(current) + step, order.size())])
 
 
 func _idle_name() -> String:
@@ -301,6 +313,19 @@ func _process(delta: float) -> void:
 		switch_to(Kind.PISTOL)
 	if captured and Input.is_action_just_pressed("weapon_2"):
 		switch_to(Kind.SHOTGUN)
+	if captured and Input.is_action_just_pressed("weapon_3"):
+		switch_to(Kind.PORTAL)
+	if captured and Input.is_action_just_pressed("clear_portals"):
+		var pm0 := get_tree().get_first_node_in_group("portal_manager") as PortalManager
+		if pm0 != null:
+			pm0.clear_portals()
+	if current == Kind.PORTAL:
+		if captured and player.fire_lockout <= 0.0 and _cooldown <= 0.0:
+			if Input.is_action_just_pressed("fire"):
+				_fire_portal(0)
+			elif Input.is_action_just_pressed("fire2"):
+				_fire_portal(1)
+		return
 	var interrupt := current == Kind.SHOTGUN and reloading and mag > 0     # shells can be interrupted
 	if captured and player.fire_lockout <= 0.0 and Input.is_action_pressed("fire") \
 			and _cooldown <= 0.0 and (not reloading or interrupt):
@@ -346,6 +371,21 @@ func _update_viewmodel(delta: float) -> void:
 # --------------------------------------------------------------------------
 # Firing
 # --------------------------------------------------------------------------
+func _fire_portal(index: int) -> void:
+	var pm := get_tree().get_first_node_in_group("portal_manager") as PortalManager
+	if pm == null:
+		return
+	_cooldown = fire_interval
+	_play("fire")
+	player.add_recoil(0.012, 0.0)
+	var col: Color = PortalManager.COLORS[index]
+	_flash_light.light_color = col
+	_flash_light.light_energy = 3.0
+	var t := create_tween()
+	t.tween_property(_flash_light, "light_energy", 0.0, 0.12)
+	pm.fire(index)
+
+
 func _fire() -> void:
 	if mag <= 0:
 		_cooldown = 0.28
@@ -363,11 +403,12 @@ func _fire() -> void:
 	_muzzle_flash()
 	var rec: float = DEFS[current].recoil
 	player.add_recoil(rec, randf_range(-0.0015, 0.0015) * (rec / 0.017))
-	ammo_changed.emit(mag, reserve)
+	_emit_ammo()
 	_hitscan()
 
 
 func _muzzle_flash() -> void:
+	_flash_light.light_color = Color("#ffc6ec")
 	_flash_light.light_energy = float(DEFS[current].flash_light)
 	var t := create_tween()
 	t.tween_property(_flash_light, "light_energy", 0.0, 0.06)
@@ -517,7 +558,7 @@ func _spawn_impact(pos: Vector3, normal: Vector3, flesh: bool, light := false) -
 # Reload / ammo
 # --------------------------------------------------------------------------
 func reload() -> void:
-	if reloading or mag >= mag_size or reserve <= 0:
+	if current == Kind.PORTAL or reloading or mag >= mag_size or reserve <= 0:
 		return
 	reloading = true
 	_reload_token += 1
@@ -538,7 +579,7 @@ func reload() -> void:
 	var take := mini(mag_size - mag, reserve)
 	mag += take
 	reserve -= take
-	ammo_changed.emit(mag, reserve)
+	_emit_ammo()
 	await get_tree().create_timer(maxf(length - seat, 0.0)).timeout
 	if token != _reload_token:
 		return
@@ -562,7 +603,7 @@ func _reload_shotgun(token: int) -> void:
 			return
 		mag += 1
 		reserve -= 1
-		ammo_changed.emit(mag, reserve)
+		_emit_ammo()
 		await get_tree().create_timer(maxf(shell_len - 0.30, 0.0)).timeout
 		if token != _reload_token:
 			return
@@ -590,7 +631,7 @@ func add_ammo(amount: int) -> bool:
 			_res_store[k] = mini(int(_res_store[k]) + give, cap)
 			added = true
 	reserve = _res_store[current]
-	ammo_changed.emit(mag, reserve)
+	_emit_ammo()
 	return added
 
 
@@ -609,4 +650,4 @@ func on_player_respawn() -> void:
 	reloading = false
 	_reload_token += 1
 	_play("draw")
-	ammo_changed.emit(mag, reserve)
+	_emit_ammo()

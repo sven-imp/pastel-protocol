@@ -37,6 +37,7 @@ var horizontal_speed := 0.0
 var interact_hint := ""
 var fire_lockout := 0.0
 var held: RigidBody3D = null
+var portal_nograv := false      # set by PortalManager while passing through a wall portal
 
 var head: Node3D
 var camera: Camera3D
@@ -173,7 +174,8 @@ func _physics_process(delta: float) -> void:
 		_accelerate(wish, wish_speed, ground_accel, delta, INF)
 		velocity.y = minf(velocity.y, 0.0)
 	else:
-		velocity.y -= gravity * delta
+		if not portal_nograv:
+			velocity.y -= gravity * delta
 		_air_move(wish, wish_speed, delta)
 
 	floor_snap_length = 0.0 if velocity.y > 0.1 else 0.4
@@ -353,6 +355,17 @@ func _update_held(_delta: float) -> void:
 # --------------------------------------------------------------------------
 # Health
 # --------------------------------------------------------------------------
+## Called by PortalManager: move to the exit portal, keeping momentum and look direction.
+func portal_teleport(feet: Vector3, vel: Vector3, forward: Vector3) -> void:
+	global_position = feet
+	velocity = vel
+	var f := forward.normalized()
+	rotation = Vector3(0.0, atan2(-f.x, -f.z), 0.0)
+	_pitch = clampf(asin(clampf(f.y, -1.0, 1.0)), -deg_to_rad(89.0), deg_to_rad(89.0))
+	head.rotation.x = _pitch
+	reset_physics_interpolation()
+
+
 func take_damage(amount: int, _from := Vector3.ZERO) -> void:
 	if dead:
 		return

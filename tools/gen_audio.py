@@ -164,6 +164,23 @@ def gen_shell_in():
     write("shell_in", place(0.55, ev))
 
 
+def gen_portal():
+    # blue = rising whoomp, orange = slightly lower; both: filtered noise + sine sweep
+    for name, f0, f1 in (("portal_blue", 260, 920), ("portal_orange", 200, 700)):
+        sec = 0.45
+        c = n(sec)
+        sw = mul(sweep(f0, f1, sec, 2.0), env_exp(c, 5))
+        air = mul(lowpass(noise(sec), 2200), env_exp(c, 9))
+        write(name, mix(scale(sw, 0.8), scale(air, 0.5)))
+    sec = 0.25
+    c = n(sec)
+    write("portal_pass", mix(scale(mul(sweep(700, 240, sec, 2.5), env_exp(c, 12)), 0.7),
+                             scale(mul(lowpass(noise(sec), 1800), env_exp(c, 14)), 0.5)))
+    sec = 0.3
+    write("portal_fizzle", mix(scale(mul(sweep(420, 90, sec, 3), env_exp(n(sec), 11)), 0.6),
+                               scale(mul(highpass(noise(sec), 1500), env_exp(n(sec), 22)), 0.4)))
+
+
 def gen_empty():
     write("empty", scale(tick(1500, 0.05, 90), 0.8))
 
@@ -324,7 +341,7 @@ def gen_music():
 
 
 def main():
-    gen_shoot(); gen_reload(); gen_reload_empty(); gen_shotgun(); gen_pump(); gen_shell_in(); gen_empty(); gen_hit(); gen_enemy_shoot(); gen_enemy_die()
+    gen_shoot(); gen_reload(); gen_reload_empty(); gen_shotgun(); gen_portal(); gen_pump(); gen_shell_in(); gen_empty(); gen_hit(); gen_enemy_shoot(); gen_enemy_die()
     gen_enemy_alert(); gen_hurt(); gen_pickup(); gen_step("step1", 900); gen_step("step2", 700)
     gen_jump(); gen_land(); gen_plate("plate_down", 220, 140); gen_plate("plate_up", 140, 260)
     gen_door(); gen_button(); gen_checkpoint(); gen_win(); gen_death(); gen_charge(); gen_music()

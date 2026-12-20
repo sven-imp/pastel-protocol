@@ -450,6 +450,10 @@ func _spawn_player() -> void:
 	hud = Hud.new()
 	add_child(hud)
 	hud.setup(player)
+	var pm := PortalManager.new()
+	pm.name = "PortalManager"
+	add_child(pm)
+	pm.setup(player)
 	player.died.connect(func() -> void:
 		await get_tree().create_timer(1.1).timeout
 		if player.dead:

@@ -21,7 +21,9 @@ The `.glb` and `.wav` files are already generated and included.
 | SHIFT | walk |
 | LMB / R | fire / reload |
 | F | inspect the weapon |
-| 1 / 2 / mouse wheel | pistol / shotgun |
+| 1 / 2 / 3 / mouse wheel | pistol / shotgun / portal device |
+| LMB / RMB (portal device) | blue / orange portal |
+| Q | close both portals |
 | E | use / pick up crate (LMB while carrying = throw) |
 | - / = | sensitivity |
 | ESC | pause |
@@ -42,6 +44,7 @@ Pickups: Thai tea can = health, wrapped candy = ammo.
 |---|---|
 | `weapon.glb` (pistol + hand + cardigan sleeve + heart charm) | idle, idle_empty, draw, fire, fire_last (slide locks back), dry, reload, reload_empty (slide release), inspect. Full PBR: brushed-steel slide, anodised frame, stippled grips, knit sleeve (albedo + ORM + normal maps from `blender/textures.py`) |
 | `shotgun.glb` (SYSCALL-12 pump shotgun, same cardigan sleeves) | idle, draw, fire, pump, dry, reload_start, reload_shell (one per shell), reload_end, inspect |
+| `portal_gun.glb` (ASHPD-7 portal device) | idle, draw, fire, inspect |
 | `drone.glb` (the Daemon: imp-drone with bat wings and heart-tipped tail) | idle, attack, hit, die. PBR: painted panelled shell, gunmetal hull, lacquered horns, veined wing membranes |
 | `door.glb` | open, close |
 | `plate.glb` | down, up |
@@ -57,6 +60,15 @@ Previews of the Blender output are in `docs/previews/`.
 `dissolve` (enemy death), `muzzle_flash` (billboard starburst), `orb` (enemy projectile),
 `wall_pulse` (rings of light rippling out from the player), `screen` (terminal text),
 `post` (aberration, vignette, hurt, grade, speed blur, grain), `flash` (hit flash).
+
+## Portals
+Equip the portal device (**3**), fire a blue portal with LMB and an orange one with RMB onto any flat
+wall, floor or ceiling. Each portal shows a live view through the other (a second camera per portal,
+`scripts/portal_manager.gd`, `assets/shaders/portal.gdshader`). The player and crates fall/walk through
+with their momentum and look direction rotated into the exit portal. The level is static CSG, so while a
+body is inside a portal's capture zone its collision with the level is switched off (and gravity paused
+for wall portals) until it has left it. Known limits: you can't see portals through portals, and
+enemies / projectiles don't use them.
 
 ## Code map
 `game.gd` (autoload: input, audio, stats) / `player.gd` (Source-style movement) / `weapon.gd`
