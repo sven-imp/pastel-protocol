@@ -45,6 +45,7 @@ Pickups: Thai tea can = health, wrapped candy = ammo.
 | `weapon.glb` (pistol + hand + cardigan sleeve + heart charm) | idle, idle_empty, draw, fire, fire_last (slide locks back), dry, reload, reload_empty (slide release), inspect. Full PBR: brushed-steel slide, anodised frame, stippled grips, knit sleeve (albedo + ORM + normal maps from `blender/textures.py`) |
 | `shotgun.glb` (SYSCALL-12 pump shotgun, same cardigan sleeves) | idle, draw, fire, pump, dry, reload_start, reload_shell (one per shell), reload_end, inspect |
 | `portal_gun.glb` (ASHPD-7 portal device) | idle, draw, fire, inspect |
+| `player.glb` (Sven's full body: cardigan, thigh-highs, horns, tail) | idle, walk, run, crouch, crouch_walk, air |
 | `drone.glb` (the Daemon: imp-drone with bat wings and heart-tipped tail) | idle, attack, hit, die. PBR: painted panelled shell, gunmetal hull, lacquered horns, veined wing membranes |
 | `door.glb` | open, close |
 | `plate.glb` | down, up |
@@ -67,8 +68,12 @@ wall, floor or ceiling. Each portal shows a live view through the other (a secon
 `scripts/portal_manager.gd`, `assets/shaders/portal.gdshader`). The player and crates fall/walk through
 with their momentum and look direction rotated into the exit portal. The level is static CSG, so while a
 body is inside a portal's capture zone its collision with the level is switched off (and gravity paused
-for wall portals) until it has left it. Known limits: you can't see portals through portals, and
+for wall portals) until it has left it. You can see your own body through a portal (it is hidden from your own camera). Known limits: you can't see portals through portals, and
 enemies / projectiles don't use them.
+
+## Viewmodel lighting
+The viewmodel renders in its own world, so `weapon.gd` samples the level's nearby `OmniLight3D`s each
+frame and feeds their colour and direction into the viewmodel's ambient and key light.
 
 ## Code map
 `game.gd` (autoload: input, audio, stats) / `player.gd` (Source-style movement) / `weapon.gd`

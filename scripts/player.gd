@@ -86,6 +86,11 @@ func _ready() -> void:
 	head.add_child(camera)
 	camera.make_current()
 
+	var body := PlayerBody.new()
+	body.name = "Body"
+	add_child(body)
+	body.setup(self)
+
 	weapon = Weapon.new()
 	weapon.name = "Weapon"
 	add_child(weapon)

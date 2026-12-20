@@ -1517,10 +1517,228 @@ def build_portal_gun(out):
     export(out, "portal_gun", True)
 
 
+def build_player(out):
+    """Sven, the 19yo pastel imp: full body, ~1.72 m, feet at the origin, facing +Y (Godot -Z)."""
+    reset()
+    P = palette()
+    W = weapon_materials()
+
+    bones = [
+        ("root", (0, 0, 0), None),
+        ("hips", (0, 0, 0.90), "root"),
+        ("spine", (0, 0, 1.00), "hips"),
+        ("head", (0, 0, 1.46), "spine"),
+        ("arm_l", (-0.22, 0, 1.40), "spine"),
+        ("forearm_l", (-0.22, 0, 1.12), "arm_l"),
+        ("arm_r", (0.22, 0, 1.40), "spine"),
+        ("forearm_r", (0.22, 0, 1.12), "arm_r"),
+        ("leg_l", (-0.095, 0, 0.90), "hips"),
+        ("shin_l", (-0.095, 0, 0.49), "leg_l"),
+        ("leg_r", (0.095, 0, 0.90), "hips"),
+        ("shin_r", (0.095, 0, 0.49), "leg_r"),
+        ("tail", (0, -0.12, 0.92), "hips"),
+        ("tail2", (0, -0.30, 0.86), "tail"),
+    ]
+    rig = Rig("SvenRig", bones)
+
+    skin_m = W["skin"]
+    hair_m = mat("s_hair", "#f5a8d4", 0.0, 0.45)
+    hair_d = mat("s_hair_d", "#e58cc0", 0.0, 0.5)
+    eye_m = mat("s_eye", "#1e1e2e", 0.0, 0.2)
+    iris = mat("s_iris", "#94e2d5", 0.0, 0.2, "#94e2d5", 1.5)
+    blush = mat("s_blush", "#f2a3bc", 0.0, 0.6)
+
+    # ---------------- head ----------------
+    hd = Part("Head", skin_m, smooth=True, tile=0.2)
+    hd.sphere((0, 0, 1.58), 0.105, scale=(0.95, 1.0, 1.08), segs=32)
+    hd.sphere((0, 0.04, 1.535), 0.07, scale=(1.0, 0.8, 0.9), segs=20)            # soft jaw
+    rig.skin(hd.build(), "head")
+    ey = Part("Eyes", eye_m, smooth=True)
+    ir = Part("Iris", iris, smooth=True)
+    bl = Part("Blush", blush, smooth=True)
+    for sx in (-1, 1):
+        ey.sphere((sx * 0.042, 0.092, 1.585), 0.015, scale=(0.8, 0.4, 1.3), segs=14)
+        ir.sphere((sx * 0.042, 0.099, 1.587), 0.008, scale=(0.8, 0.3, 1.0), segs=12)
+        bl.sphere((sx * 0.062, 0.082, 1.552), 0.017, scale=(1.2, 0.3, 0.7), segs=12)
+    rig.skin(ey.build(), "head")
+    rig.skin(ir.build(), "head")
+    rig.skin(bl.build(), "head")
+    hr = Part("Hair", hair_m, smooth=True, tile=0.2)
+    hr.sphere((0, -0.012, 1.60), 0.118, scale=(1.0, 1.02, 1.0), segs=32)
+    hr.sphere((0, 0.075, 1.668), 0.07, scale=(1.5, 0.7, 0.5), segs=20)             # fringe
+    for sx in (-1, 1):
+        hr.sphere((sx * 0.105, 0.0, 1.55), 0.036, scale=(0.7, 0.9, 1.9), segs=14)  # side locks
+    rig.skin(hr.build(), "head")
+    hrd = Part("HairBack", hair_d, smooth=True, tile=0.2)
+    hrd.sphere((0, -0.075, 1.54), 0.07, scale=(1.35, 0.9, 1.45), segs=20)
+    rig.skin(hrd.build(), "head")
+    hn = Part("Horns", W["lav"], smooth=True, tile=0.1)
+    for sx in (-1, 1):
+        hn.cyl((sx * 0.07, 0.01, 1.70), 0.017, 0.085, rot=deg(10, sx * 24, 0), segs=14, r2=0.003)
+    rig.skin(hn.build(), "head")
+    ea = Part("Ears", skin_m, smooth=True)
+    for sx in (-1, 1):
+        ea.cyl((sx * 0.112, 0.0, 1.585), 0.016, 0.06, rot=deg(0, sx * 90 - 12 * sx, 18 * sx), segs=10, r2=0.004)
+    rig.skin(ea.build(), "head")
+
+    # ---------------- torso ----------------
+    ne = Part("Neck", skin_m, smooth=True, tile=0.2)
+    ne.cyl((0, 0, 1.455), 0.036, 0.07, segs=16)
+    rig.skin(ne.build(), "spine")
+    tr = Part("Cardigan", W["knit_pink"], smooth=True, tile=0.25)
+    tr.cyl((0, 0, 1.19), 0.135, 0.34, segs=28, r2=0.115)
+    tr.sphere((0, 0, 1.36), 0.13, scale=(1.18, 0.82, 0.55), segs=24)              # shoulders
+    rig.skin(tr.build(), "spine")
+    hem = Part("CardiHem", W["knit_cream"], smooth=True, tile=0.25)
+    hem.cyl((0, 0, 1.015), 0.141, 0.035, segs=28)
+    hem.box((0, 0.114, 1.20), (0.026, 0.01, 0.34), bevel=0.003)                   # button band
+    rig.skin(hem.build(), "spine")
+    bt = Part("Buttons", P["glow_pink"], smooth=True)
+    for k in range(4):
+        bt.sphere((0, 0.124, 1.10 + k * 0.07), 0.009, segs=8)
+    rig.skin(bt.build(), "spine")
+    sk = Part("Shorts", W["dark"], smooth=True, tile=0.25)
+    sk.cyl((0, 0, 0.93), 0.142, 0.15, segs=28, r2=0.135)
+    rig.skin(sk.build(), "hips")
+    bk = Part("Belt", P["pink"], smooth=True)
+    bk.cyl((0, 0, 0.995), 0.145, 0.02, segs=28)
+    rig.skin(bk.build(), "hips")
+
+    # ---------------- arms ----------------
+    for sd, sx in (("l", -1), ("r", 1)):
+        ua = Part("UpperArm_" + sd, W["knit_pink"], smooth=True, tile=0.2)
+        ua.rod((sx * 0.22, 0, 1.37), (sx * 0.225, 0, 1.13), 0.044, segs=18)
+        ua.sphere((sx * 0.22, 0, 1.38), 0.05, segs=16)
+        rig.skin(ua.build(), "arm_" + sd)
+        fa = Part("Forearm_" + sd, W["knit_pink"], smooth=True, tile=0.2)
+        fa.rod((sx * 0.225, 0, 1.12), (sx * 0.225, 0, 0.92), 0.038, segs=18)
+        rig.skin(fa.build(), "forearm_" + sd)
+        cf = Part("Cuff_" + sd, W["knit_cream"], smooth=True, tile=0.2)
+        cf.cyl((sx * 0.225, 0, 0.935), 0.043, 0.04, segs=20)
+        rig.skin(cf.build(), "forearm_" + sd)
+        hdp = Part("Hand_" + sd, skin_m, smooth=True, tile=0.2)
+        hdp.sphere((sx * 0.225, 0.005, 0.87), 0.036, scale=(0.9, 1.0, 1.3), segs=16)
+        rig.skin(hdp.build(), "forearm_" + sd)
+
+    # ---------------- legs ----------------
+    for sd, sx in (("l", -1), ("r", 1)):
+        th = Part("Thigh_" + sd, W["knit_cream"], smooth=True, tile=0.2)        # thigh-high socks
+        th.rod((sx * 0.095, 0, 0.84), (sx * 0.095, 0, 0.5), 0.062, segs=20)
+        th.sphere((sx * 0.095, 0, 0.5), 0.062, segs=16)
+        rig.skin(th.build(), "leg_" + sd)
+        tb = Part("ThighBand_" + sd, W["lav"], smooth=True, tile=0.2)
+        tb.cyl((sx * 0.095, 0, 0.775), 0.066, 0.03, segs=20)
+        rig.skin(tb.build(), "leg_" + sd)
+        sh = Part("Shin_" + sd, W["knit_cream"], smooth=True, tile=0.2)
+        sh.rod((sx * 0.095, 0, 0.5), (sx * 0.095, 0, 0.12), 0.05, segs=20)
+        rig.skin(sh.build(), "shin_" + sd)
+        bo = Part("Boot_" + sd, W["polymer"], smooth=True, tile=0.2)
+        bo.cyl((sx * 0.095, 0, 0.12), 0.06, 0.2, segs=20, r2=0.058)
+        bo.box((sx * 0.095, 0.055, 0.04), (0.105, 0.2, 0.08), bevel=0.025, segs=3)
+        rig.skin(bo.build(), "shin_" + sd)
+        bs = Part("Sole_" + sd, P["pink"], smooth=True)
+        bs.box((sx * 0.095, 0.052, 0.012), (0.11, 0.215, 0.024), bevel=0.01, segs=2)
+        rig.skin(bs.build(), "shin_" + sd)
+
+    # ---------------- tail ----------------
+    t1 = Part("Tail1", P["graphite"], smooth=True)
+    t1.rod((0, -0.12, 0.92), (0, -0.30, 0.86), 0.018, segs=12)
+    rig.skin(t1.build(), "tail")
+    t2 = Part("Tail2", P["graphite"], smooth=True)
+    t2.rod((0, -0.30, 0.86), (0, -0.46, 0.92), 0.014, segs=12)
+    rig.skin(t2.build(), "tail2")
+    th2 = Part("TailHeart", P["glow_pink"], smooth=True)
+    th2.heart((0, -0.50, 0.95), 0.07, rot=deg(-90, 0, 0), thickness=0.02)
+    rig.skin(th2.build(), "tail2")
+
+    # ============================ animations ======================================
+    Z3 = (0, 0, 0)
+
+    def cyc(period, steps, fn):
+        return [(i * period / steps, fn(i / steps * 2 * math.pi)) for i in range(steps + 1)]
+
+    def gait(period, swing, knee, arm, bob, lean):
+        S = 8
+        sn = math.sin
+        tracks = {
+            "hips": {"loc": cyc(period, S, lambda a: (0, 0, -bob * abs(sn(a)))),
+                     "rot": cyc(period, S, lambda a: (lean, 0, 2.5 * sn(a)))},
+            "spine": {"rot": cyc(period, S, lambda a: (lean * 0.5, 0, -3 * sn(a)))},
+            "leg_l": {"rot": cyc(period, S, lambda a: (swing * sn(a), 0, 0))},
+            "leg_r": {"rot": cyc(period, S, lambda a: (-swing * sn(a), 0, 0))},
+            "shin_l": {"rot": cyc(period, S, lambda a: (-knee * max(0.0, -sn(a + 0.7)) - 4, 0, 0))},
+            "shin_r": {"rot": cyc(period, S, lambda a: (-knee * max(0.0, sn(a + 0.7)) - 4, 0, 0))},
+            "arm_l": {"rot": cyc(period, S, lambda a: (-arm * sn(a), 0, -3))},
+            "arm_r": {"rot": cyc(period, S, lambda a: (arm * sn(a), 0, 3))},
+            "forearm_l": {"rot": cyc(period, S, lambda a: (-(8 + arm * 0.5 * (1 + sn(a))), 0, 0))},
+            "forearm_r": {"rot": cyc(period, S, lambda a: (-(8 + arm * 0.5 * (1 - sn(a))), 0, 0))},
+            "tail": {"rot": cyc(period, S, lambda a: (8 + 6 * sn(a * 2), 0, 14 * sn(a)))},
+            "tail2": {"rot": cyc(period, S, lambda a: (0, 0, 22 * sn(a - 0.9)))},
+            "head": {"rot": cyc(period, S, lambda a: (-lean * 0.6, 0, 2 * sn(a)))},
+        }
+        return tracks
+
+    rig.action("idle", {
+        "hips": {"loc": [(0, Z3), (1.5, (0, 0, -0.006)), (3.0, Z3)]},
+        "spine": {"rot": [(0, Z3), (1.5, (1.5, 0, 0.6)), (3.0, Z3)]},
+        "head": {"rot": [(0, Z3), (0.9, (0, 0, 4)), (1.8, (1.5, 0, -3)), (3.0, Z3)]},
+        "arm_l": {"rot": [(0, (0, 0, -3)), (1.5, (1.5, 0, -4)), (3.0, (0, 0, -3))]},
+        "arm_r": {"rot": [(0, (0, 0, 3)), (1.5, (1.5, 0, 4)), (3.0, (0, 0, 3))]},
+        "forearm_l": {"rot": [(0, (-6, 0, 0)), (3.0, (-6, 0, 0))]},
+        "forearm_r": {"rot": [(0, (-6, 0, 0)), (3.0, (-6, 0, 0))]},
+        "tail": {"rot": [(0, (8, 0, 0)), (0.75, (8, 0, 14)), (1.5, (8, 0, 0)), (2.25, (8, 0, -14)), (3.0, (8, 0, 0))]},
+        "tail2": {"rot": [(0, Z3), (0.75, (0, 0, 24)), (1.5, Z3), (2.25, (0, 0, -24)), (3.0, Z3)]},
+    }, 3.0)
+    rig.action("walk", gait(0.9, 26, 38, 20, 0.025, 3), 0.9)
+    rig.action("run", gait(0.55, 42, 70, 38, 0.045, 9), 0.55)
+
+    CR = {
+        "hips": {"loc": [(0, (0, 0.02, -0.40)), (1.0, (0, 0.02, -0.40))], "rot": [(0, (8, 0, 0)), (1.0, (8, 0, 0))]},
+        "leg_l": {"rot": [(0, (78, 0, 0)), (1.0, (78, 0, 0))]},
+        "leg_r": {"rot": [(0, (78, 0, 0)), (1.0, (78, 0, 0))]},
+        "shin_l": {"rot": [(0, (-110, 0, 0)), (1.0, (-110, 0, 0))]},
+        "shin_r": {"rot": [(0, (-110, 0, 0)), (1.0, (-110, 0, 0))]},
+        "spine": {"rot": [(0, (12, 0, 0)), (1.0, (12, 0, 0))]},
+        "head": {"rot": [(0, (-14, 0, 0)), (1.0, (-14, 0, 0))]},
+        "arm_l": {"rot": [(0, (-24, 0, -4)), (1.0, (-24, 0, -4))]},
+        "arm_r": {"rot": [(0, (-24, 0, 4)), (1.0, (-24, 0, 4))]},
+        "forearm_l": {"rot": [(0, (-50, 0, 0)), (1.0, (-50, 0, 0))]},
+        "forearm_r": {"rot": [(0, (-50, 0, 0)), (1.0, (-50, 0, 0))]},
+        "tail": {"rot": [(0, (20, 0, 0)), (0.5, (20, 0, 12)), (1.0, (20, 0, 0))]},
+    }
+    rig.action("crouch", CR, 1.0)
+    cw = {k: {"rot": list(v["rot"]), "loc": list(v.get("loc", []))} for k, v in CR.items()}
+    cw["leg_l"] = {"rot": cyc(0.9, 8, lambda a: (78 + 22 * math.sin(a), 0, 0))}
+    cw["leg_r"] = {"rot": cyc(0.9, 8, lambda a: (78 - 22 * math.sin(a), 0, 0))}
+    cw["shin_l"] = {"rot": cyc(0.9, 8, lambda a: (-110 - 14 * max(0.0, -math.sin(a)), 0, 0))}
+    cw["shin_r"] = {"rot": cyc(0.9, 8, lambda a: (-110 - 14 * max(0.0, math.sin(a)), 0, 0))}
+    cw["hips"] = {"loc": cyc(0.9, 8, lambda a: (0, 0.02, -0.40 - 0.015 * abs(math.sin(a)))), "rot": [(0, (8, 0, 0)), (0.9, (8, 0, 0))]}
+    for k in ("spine", "head", "arm_l", "arm_r", "forearm_l", "forearm_r", "tail"):
+        cw[k] = {"rot": [(0, CR[k]["rot"][0][1]), (0.9, CR[k]["rot"][0][1])]}
+    rig.action("crouch_walk", cw, 0.9)
+
+    rig.action("air", {
+        "hips": {"loc": [(0, (0, 0, -0.04)), (0.6, (0, 0, -0.04))], "rot": [(0, (4, 0, 0)), (0.6, (4, 0, 0))]},
+        "leg_l": {"rot": [(0, (34, 0, -4)), (0.6, (34, 0, -4))]},
+        "leg_r": {"rot": [(0, (-12, 0, 4)), (0.6, (-12, 0, 4))]},
+        "shin_l": {"rot": [(0, (-62, 0, 0)), (0.6, (-62, 0, 0))]},
+        "shin_r": {"rot": [(0, (-48, 0, 0)), (0.6, (-48, 0, 0))]},
+        "arm_l": {"rot": [(0, (-20, 0, -38)), (0.6, (-20, 0, -38))]},
+        "arm_r": {"rot": [(0, (-20, 0, 38)), (0.6, (-20, 0, 38))]},
+        "forearm_l": {"rot": [(0, (-26, 0, 0)), (0.6, (-26, 0, 0))]},
+        "forearm_r": {"rot": [(0, (-26, 0, 0)), (0.6, (-26, 0, 0))]},
+        "tail": {"rot": [(0, (-18, 0, 0)), (0.3, (-26, 0, 10)), (0.6, (-18, 0, 0))]},
+        "tail2": {"rot": [(0, (-10, 0, 0)), (0.6, (-10, 0, 0))]},
+    }, 0.6)
+    rig.bake_actions()
+    export(out, "player", True)
+
+
 BUILDERS = {
     "weapon": build_weapon,
     "shotgun": build_shotgun,
     "portal_gun": build_portal_gun,
+    "player": build_player,
     "drone": build_drone,
     "door": build_door,
     "plate": build_plate,

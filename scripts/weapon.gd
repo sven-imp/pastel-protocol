@@ -62,6 +62,17 @@ var _anims: Dictionary = {}
 var _mag_store: Dictionary = {}
 var _res_store: Dictionary = {}
 var _vm_pos := Vector3(0.2, -0.21, -0.42)
+var _vm_env: Environment
+var _vm_key: DirectionalLight3D
+var _world_lights: Array[OmniLight3D] = []
+var _light_scan := 0.0
+var _lit_amb := Color("#c3b4e6")
+var _lit_key_col := Color("#fff0f6")
+var _lit_key_energy := 1.5
+var _lit_key_dir := Vector3(0.0, 0.0, -1.0)         # camera-space direction light travels
+
+const BASE_AMBIENT := Color("#8f84b8")
+const BASE_KEY_DIR := Vector3(-0.45, -0.6, -0.65)
 var _flash_light: OmniLight3D
 var _flash_quad: MeshInstance3D
 var _flash_mat: ShaderMaterial
@@ -122,7 +133,8 @@ func _build_viewmodel_world() -> void:
 	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#c3b4e6")
-	env.ambient_light_energy = 0.7
+	env.ambient_light_energy = 1.0
+	_vm_env = env
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	var we := WorldEnvironment.new()
 	we.environment = env
@@ -133,6 +145,7 @@ func _build_viewmodel_world() -> void:
 	key.light_energy = 1.5
 	key.rotation_degrees = Vector3(-38.0, -28.0, 0.0)
 	_vp.add_child(key)
+	_vm_key = key
 	var rim := DirectionalLight3D.new()
 	rim.light_color = Color("#b4befe")
 	rim.light_energy = 0.7
@@ -339,9 +352,64 @@ func _process(delta: float) -> void:
 		inspect()
 
 
+## The viewmodel lives in its own World3D, so the level's lights don't reach it. Instead, every frame
+## the nearby OmniLight3Ds of the real level (lamps, door glow, pickups, enemy projectiles, portals...)
+## are summed at the camera and fed into the viewmodel world: their colour tints the ambient light,
+## and the key light is aimed from the strongest direction with a matching colour and strength.
+func _update_lighting(delta: float) -> void:
+	if _vm_env == null or _vm_key == null or camera == null:
+		return
+	_light_scan -= delta
+	if _light_scan <= 0.0:
+		_light_scan = 0.5
+		_world_lights.clear()
+		var scene := get_tree().current_scene
+		if scene != null:
+			for n in scene.find_children("*", "OmniLight3D", true, false):
+				_world_lights.append(n as OmniLight3D)
+	var pos := camera.global_position
+	var sum := Color(0.0, 0.0, 0.0)
+	var dir_acc := Vector3.ZERO
+	for l in _world_lights:
+		if not is_instance_valid(l) or not l.is_visible_in_tree() or l.light_energy <= 0.01:
+			continue
+		var to := l.global_position - pos
+		var d := to.length()
+		if d >= l.omni_range or d < 0.05:
+			continue
+		var a := 1.0 - d / l.omni_range
+		var w := a * a * l.light_energy
+		sum += l.light_color * w
+		dir_acc += to / d * w * maxf(l.light_color.get_luminance(), 0.1)
+	var strength := clampf(sum.get_luminance(), 0.0, 3.0)
+
+	var amb := BASE_AMBIENT + Color(sum.r, sum.g, sum.b) * 0.35
+	amb = Color(minf(amb.r, 1.6), minf(amb.g, 1.6), minf(amb.b, 1.6))
+	var key_dir := BASE_KEY_DIR.normalized()
+	var key_col := Color("#fff0f6")
+	var key_energy := 0.5
+	if dir_acc.length() > 0.001:
+		var to_light := camera.global_basis.inverse() * dir_acc.normalized()
+		key_dir = key_dir.lerp(-to_light, clampf(strength * 0.8, 0.0, 1.0)).normalized()
+		var tint := Color(sum.r, sum.g, sum.b) / maxf(strength, 0.001)
+		key_col = key_col.lerp(Color(minf(tint.r, 1.0), minf(tint.g, 1.0), minf(tint.b, 1.0)), clampf(strength * 0.7, 0.0, 0.85))
+		key_energy = 0.5 + strength * 1.1
+	var k := 1.0 - exp(-6.0 * delta)
+	_lit_amb = _lit_amb.lerp(amb, k)
+	_lit_key_col = _lit_key_col.lerp(key_col, k)
+	_lit_key_energy = lerpf(_lit_key_energy, key_energy, k)
+	_lit_key_dir = _lit_key_dir.lerp(key_dir, k).normalized()
+	_vm_env.ambient_light_color = _lit_amb
+	_vm_key.light_color = _lit_key_col
+	_vm_key.light_energy = _lit_key_energy
+	var up := Vector3.UP if absf(_lit_key_dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
+	_vm_key.basis = Basis.looking_at(_lit_key_dir, up)
+
+
 func _update_viewmodel(delta: float) -> void:
 	if _vm_root == null:
 		return
+	_update_lighting(delta)
 	_vm_root.visible = not player.dead and player.held == null
 
 	_look = _look.lerp(Vector2.ZERO, 1.0 - exp(-12.0 * delta))
