@@ -40,7 +40,7 @@ Pickups: Thai tea can = health, wrapped candy = ammo.
 | model | animations |
 |---|---|
 | `weapon.glb` (pistol + hand + cardigan sleeve + heart charm) | idle, idle_empty, draw, fire, fire_last (slide locks back), dry, reload, reload_empty (slide release), inspect. Full PBR: brushed-steel slide, anodised frame, stippled grips, knit sleeve (albedo + ORM + normal maps from `blender/textures.py`) |
-| `drone.glb` (the Daemon: imp-drone with bat wings and heart-tipped tail) | idle, attack, hit, die |
+| `drone.glb` (the Daemon: imp-drone with bat wings and heart-tipped tail) | idle, attack, hit, die. PBR: painted panelled shell, gunmetal hull, lacquered horns, veined wing membranes |
 | `door.glb` | open, close |
 | `plate.glb` | down, up |
 | `button.glb` | press |

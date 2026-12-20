@@ -813,9 +813,21 @@ def build_weapon(out):
 # ==========================================================================
 # MODEL: "Daemon" - hovering imp-drone enemy
 # ==========================================================================
+def drone_materials():
+    import textures as TX
+    M = {}
+    M["shell"] = pbr_tex("d_shell", make_set("d_shell", TX.drone_shell()), 0.9)
+    M["hull"] = pbr_tex("d_hull", make_set("d_hull", TX.drone_hull()), 0.9)
+    M["horn"] = pbr_tex("d_horn", make_set("d_horn", TX.drone_horn()), 0.8)
+    M["membrane"] = pbr_tex("d_membrane", make_set("d_membrane", TX.drone_membrane()), 0.9)
+    M["metal"] = pbr_tex("d_metal", make_set("d_metal", TX.dark_anodized()), 0.6)
+    return M
+
+
 def build_drone(out):
     reset()
     P = palette()
+    D = drone_materials()
 
     bones = [
         ("root", (0, 0, 0), None),
@@ -827,11 +839,11 @@ def build_drone(out):
     ]
     rig = Rig("DaemonRig", bones)
 
-    shell = Part("Shell", P["pink"], smooth=True)
+    shell = Part("Shell", D["shell"], smooth=True, tile=0.3)
     shell.sphere((0, 0, 0.03), 0.30, scale=(1.0, 1.05, 0.80), segs=32)
     rig.skin(shell.build(), "root")
 
-    hull = Part("Hull", P["graphite"], smooth=True)
+    hull = Part("Hull", D["hull"], smooth=True, tile=0.3)
     hull.sphere((0, 0, -0.06), 0.29, scale=(0.92, 0.97, 0.46), segs=32)
     hull.cyl((0, 0.285, 0.05), 0.108, 0.05, rot=deg(-90, 0, 0), segs=28)         # lens ring
     for sx in (-1, 1):
@@ -840,7 +852,7 @@ def build_drone(out):
     hull.cyl((0, 0, -0.185), 0.19, 0.028, segs=36)                                   # thruster rim
     rig.skin(hull.build(), "root")
 
-    horns = Part("Horns", P["mauve"], smooth=True)
+    horns = Part("Horns", D["horn"], smooth=True, tile=0.1)
     for sx in (-1, 1):
         horns.cyl((sx * 0.135, 0.035, 0.36), 0.030, 0.15, rot=deg(14, sx * 22, 0), segs=14, r2=0.003)
     rig.skin(horns.build(), "root")
@@ -859,19 +871,19 @@ def build_drone(out):
     fingers = [(0.36, 0.10), (0.42, -0.05), (0.27, -0.13)]
     for side, bone, mirror in (("L", "wing_l", True), ("R", "wing_r", False)):
         px = 0.25 * (-1 if mirror else 1)
-        w = Part("WingMembrane" + side, P["pink"])
+        w = Part("WingMembrane" + side, D["membrane"], tile=0.3)
         w.prism(outline, 0.007, loc=(px, -0.04, 0.13), mirror_x=mirror)
         rig.skin(w.build(), bone)
-        r = Part("WingBones" + side, P["graphite"], smooth=True)
+        r = Part("WingBones" + side, D["metal"], smooth=True, tile=0.1)
         for fx, fy in fingers:
             r.rod((px, -0.04, 0.13), (px + (-fx if mirror else fx), -0.04 + fy, 0.13), 0.009, segs=8)
         rig.skin(r.build(), bone)
 
     # tail: two segments + heart tip
-    t1 = Part("Tail1", P["graphite"], smooth=True)
+    t1 = Part("Tail1", D["metal"], smooth=True, tile=0.1)
     t1.rod((0, -0.26, 0.0), (0, -0.40, 0.02), 0.013, segs=10)
     rig.skin(t1.build(), "tail1")
-    t2 = Part("Tail2", P["graphite"], smooth=True)
+    t2 = Part("Tail2", D["metal"], smooth=True, tile=0.1)
     t2.rod((0, -0.40, 0.02), (0, -0.50, 0.07), 0.011, segs=10)
     rig.skin(t2.build(), "tail2")
     th = Part("TailHeart", P["glow_pink"], smooth=True)

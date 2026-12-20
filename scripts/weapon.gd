@@ -39,6 +39,7 @@ var _decals: Array = []
 var _decal_tex: GradientTexture2D
 var _impact_mat: StandardMaterial3D
 var _tracer_mat: StandardMaterial3D
+var _dust_mat: StandardMaterial3D
 
 const VM_POS := Vector3(0.2, -0.21, -0.42)
 
@@ -146,6 +147,11 @@ func _build_viewmodel_world() -> void:
 func _build_materials() -> void:
 	_impact_mat = Game.glow_material(Color("#f5c2e7"), 5.0)
 	_tracer_mat = Game.glow_material(Color("#ffb3e6"), 9.0)
+	_dust_mat = StandardMaterial3D.new()
+	_dust_mat.albedo_color = Color(0.85, 0.8, 0.95, 0.35)
+	_dust_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_dust_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_dust_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var g := Gradient.new()
 	g.colors = PackedColorArray([Color(0.04, 0.02, 0.07, 0.95), Color(0.04, 0.02, 0.07, 0.0)])
 	g.offsets = PackedFloat32Array([0.0, 1.0])
@@ -323,31 +329,55 @@ func _spawn_tracer(from: Vector3, to: Vector3) -> void:
 	t.tween_callback(mi.queue_free)
 
 
+func _make_burst(dir: Vector3, count: int, life: float, vmin: float, vmax: float, radius: float,
+		material: Material) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.emitting = false
+	p.one_shot = true
+	p.local_coords = false
+	p.amount = count
+	p.lifetime = life
+	p.explosiveness = 1.0
+	p.direction = Vector3(0.0, 0.0, -1.0)          # local -Z == surface normal (see looking_at above)
+	p.spread = 50.0
+	p.initial_velocity_min = vmin
+	p.initial_velocity_max = vmax
+	p.gravity = Vector3(0.0, -9.0, 0.0)
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.2
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var m := SphereMesh.new()
+	m.radius = radius
+	m.height = radius * 2.0
+	m.radial_segments = 8
+	m.rings = 4
+	m.material = material
+	p.mesh = m
+	return p
+
+
 func _spawn_impact(pos: Vector3, normal: Vector3, flesh: bool) -> void:
 	var scene := get_tree().current_scene
 	if scene == null:
 		return
-	var p := CPUParticles3D.new()
-	p.one_shot = true
-	p.amount = 14 if flesh else 10
-	p.lifetime = 0.5
-	p.explosiveness = 1.0
-	p.direction = normal
-	p.spread = 55.0
-	p.initial_velocity_min = 2.0
-	p.initial_velocity_max = 5.5
-	p.gravity = Vector3(0.0, -9.0, 0.0)
-	var m := SphereMesh.new()
-	m.radius = 0.022
-	m.height = 0.044
-	m.radial_segments = 6
-	m.rings = 3
-	m.material = _impact_mat
-	p.mesh = m
-	p.emitting = true
+	# Build the emitter first, put it AT the impact point, and only then start it, so the
+	# burst can never be emitted from the scene origin. World-space particles fly out of the
+	# surface along its normal.
+	var up := Vector3.UP if absf(normal.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
+	var p := _make_burst(normal, 18 if flesh else 14, 0.55, 2.5, 7.0, 0.03, _impact_mat)
 	scene.add_child(p)
-	p.global_position = pos
-	get_tree().create_timer(1.2).timeout.connect(p.queue_free)
+	p.global_transform = Transform3D(Basis.looking_at(normal, up), pos + normal * 0.02)
+	p.restart()
+	p.emitting = true
+	get_tree().create_timer(1.5).timeout.connect(p.queue_free)
+	if not flesh:
+		var dust := _make_burst(normal, 8, 0.7, 0.4, 1.6, 0.11, _dust_mat)
+		dust.gravity = Vector3(0.0, 0.6, 0.0)
+		scene.add_child(dust)
+		dust.global_transform = Transform3D(Basis.looking_at(normal, up), pos + normal * 0.03)
+		dust.restart()
+		dust.emitting = true
+		get_tree().create_timer(1.6).timeout.connect(dust.queue_free)
 
 	if flesh:
 		return

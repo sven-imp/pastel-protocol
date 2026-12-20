@@ -172,3 +172,71 @@ def skin(n=256, seed=8, base=(0.97, 0.83, 0.79)):
     albedo = _tint(base, blush, 0.06)
     albedo[..., 1] *= 0.98 + 0.02 * blush
     return dict(albedo=albedo, orm=_pack(albedo, 0.5 + 0.2 * pores, 0.0), normal=normal_from_height(pores, 0.35))
+
+
+# --------------------------------------------------------------------------
+# enemy (Daemon drone) recipes
+# --------------------------------------------------------------------------
+def panel_lines(n, cells=4, width=0.012, seed=0):
+    """Tileable recessed panel seams (1 = panel face, 0 = seam), with a little rivet dot per cell corner."""
+    g = np.arange(n, dtype=np.float32) / n
+    u, v = np.meshgrid(g, g)
+    fu = np.abs(((u * cells) % 1.0) - 0.5) * 2.0       # 1 at the seam, 0 mid-panel
+    fv = np.abs(((v * cells) % 1.0) - 0.5) * 2.0
+    seam = np.maximum(fu, fv)
+    face = 1.0 - np.clip((seam - (1.0 - width * cells * 2)) / (width * cells), 0.0, 1.0)
+    cu = ((u * cells) % 1.0) - 0.5
+    cv = ((v * cells) % 1.0) - 0.5
+    rivet = np.clip(1.0 - np.sqrt(cu ** 2 + cv ** 2) / 0.04, 0.0, 1.0)
+    return face.astype(np.float32), rivet.astype(np.float32)
+
+
+def drone_shell(n=512, seed=11, base=(0.96, 0.76, 0.90)):
+    """Glossy pastel-pink painted shell: panel seams, a few scuffs, orange-peel texture."""
+    face, rivet = panel_lines(n, 4, 0.010)
+    peel = periodic_noise(n, 6, seed, base=10, persistence=0.6)
+    sc = scratches(n, seed + 1, count=24)
+    height = 0.6 * face + 0.15 * peel - 0.3 * sc + 0.35 * rivet
+    albedo = _tint(base, peel, 0.06) * (0.62 + 0.38 * face[..., None])   # seams read as darker grooves
+    albedo = np.clip(albedo + sc[..., None] * 0.08, 0, 1)
+    rough = 0.20 + 0.04 * peel + 0.25 * sc + 0.35 * (1 - face)
+    return dict(albedo=albedo.astype(np.float32), orm=_pack(albedo, rough, 0.05),
+                normal=normal_from_height(height, 1.2))
+
+
+def drone_hull(n=512, seed=12, base=(0.20, 0.21, 0.29)):
+    """Dark gunmetal underbelly: finer panel grid, brushed grain, bolts."""
+    face, rivet = panel_lines(n, 6, 0.008)
+    s = streaks(n, seed, 30, 120, 50)
+    fine = periodic_noise(n, 5, seed + 1)
+    sc = scratches(n, seed + 2, count=40)
+    height = 0.5 * face + 0.25 * s + 0.2 * fine + 0.4 * rivet - 0.3 * sc
+    albedo = _tint(base, 0.5 * s + 0.5 * fine, 0.20) * (0.55 + 0.45 * face[..., None])
+    albedo = np.clip(albedo + sc[..., None] * 0.10, 0, 1)
+    rough = 0.34 + 0.14 * s + 0.25 * sc + 0.3 * (1 - face)
+    return dict(albedo=albedo.astype(np.float32), orm=_pack(albedo, rough, 0.88),
+                normal=normal_from_height(height, 1.0))
+
+
+def drone_horn(n=256, seed=13, base=(0.80, 0.65, 0.97)):
+    """Mauve horn: glossy lacquer with fine growth ridges around the axis."""
+    g = np.arange(n, dtype=np.float32) / n
+    u, v = np.meshgrid(g, g)
+    ridge = 0.5 + 0.5 * np.sin(v * 2 * np.pi * 14 + 2.0 * periodic_noise(n, 3, seed))
+    fine = periodic_noise(n, 5, seed + 1)
+    height = 0.7 * ridge + 0.2 * fine
+    albedo = _tint(base, fine, 0.10) * (0.85 + 0.15 * ridge[..., None])
+    return dict(albedo=np.clip(albedo, 0, 1).astype(np.float32),
+                orm=_pack(albedo, 0.28 + 0.18 * (1 - ridge), 0.1), normal=normal_from_height(height, 1.1))
+
+
+def drone_membrane(n=256, seed=14, base=(0.97, 0.76, 0.91)):
+    """Bat-wing membrane: fine vein network, slightly translucent-looking light/dark mottling."""
+    v1 = periodic_noise(n, 4, seed, base=3, persistence=0.6)
+    vein = 1.0 - np.clip(np.abs(v1 - 0.5) * 9.0, 0.0, 1.0)          # thin ridges where noise crosses 0.5
+    fine = periodic_noise(n, 5, seed + 1, base=8)
+    height = 0.6 * vein + 0.2 * fine
+    albedo = _tint(base, fine, 0.10) * (0.88 + 0.12 * (1 - vein[..., None]))
+    albedo = albedo * np.array([1.0, 0.92, 0.97], np.float32)[None, None, :] * (1 - 0.18 * vein[..., None]) + 0.0
+    return dict(albedo=np.clip(albedo, 0, 1).astype(np.float32),
+                orm=_pack(albedo, 0.55 + 0.2 * fine, 0.0), normal=normal_from_height(height, 1.4))
